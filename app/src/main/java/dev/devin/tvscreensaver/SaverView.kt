@@ -351,9 +351,13 @@ class SaverView(context: Context) : FrameLayout(context) {
         // Without weather the clock takes the bottom line itself.
         val clockBaseline = bottom - weatherHeight()
         val timeWidth = clockPaint.measureText(time)
-        val timeLeft = start(timeWidth) - if (toRight) 0f else 1 * dp
+        fun timeStart(width: Float) = start(width) - if (toRight) 0f else 1 * dp
+        val timeLeft = timeStart(timeWidth)
         if (roll == 1f) canvas.drawText(time, timeLeft, clockBaseline, clockPaint)
-        else drawRoll(canvas, format.format(now.minusMinutes(1)), time, timeLeft, clockBaseline)
+        else {
+            val before = format.format(now.minusMinutes(1))
+            drawRoll(canvas, before, time, timeStart(clockPaint.measureText(before)), timeLeft, clockBaseline)
+        }
 
         val date = DATE.format(now)
         val dateWidth = datePaint.measureText(date)
@@ -390,20 +394,28 @@ class SaverView(context: Context) : FrameLayout(context) {
         return maxOf(timeWidth, dateWidth, weatherWidth)
     }
 
-    /** The digits that changed roll up into place, as on the launcher's clock; the rest stay still. */
-    private fun drawRoll(canvas: Canvas, old: String, new: String, left: Float, baseline: Float) {
+    /**
+     * The digits that changed roll up into place; the rest don't roll. When the time gets
+     * wider or narrower, as from 9:59 to 10:00, everything slides sideways together, so nothing jumps or overlaps.
+     */
+    private fun drawRoll(canvas: Canvas, old: String, new: String, oldLeft: Float, newLeft: Float, baseline: Float) {
         val step = clockPaint.textSize * 0.45f
-        fun digits(of: String, other: String, y: Float, changedAlpha: Float, stillToo: Boolean) {
-            for (i in of.indices) {
-                // Matched from the right, so 9:59 to 10:00 lines the minutes up.
-                val changed = other.getOrNull(i - of.length + other.length) != of[i]
-                if (!changed && !stillToo) continue
-                val x = left + clockPaint.measureText(of, 0, i)
-                faded(clockPaint, if (changed) changedAlpha else 1f) { canvas.drawText(of, i, i + 1, x, if (changed) baseline + y else baseline, it) }
-            }
+        // Matched from the right, so 9:59 to 10:00 lines the minutes up. A digit only one of them has moves with its neighbour.
+        val shared = minOf(old.length, new.length)
+        fun oldX(fromRight: Int) = oldLeft + clockPaint.measureText(old, 0, old.length - fromRight)
+        fun newX(fromRight: Int) = newLeft + clockPaint.measureText(new, 0, new.length - fromRight)
+        fun shift(fromRight: Int) = minOf(fromRight, shared).let { newX(it) - oldX(it) }
+        for (n in 1..old.length) {
+            val i = old.length - n
+            if (new.getOrNull(new.length - n) == old[i]) continue
+            faded(clockPaint, 1f - roll * 1.6f) { canvas.drawText(old, i, i + 1, oldX(n) + shift(n) * roll, baseline - roll * step, it) }
         }
-        digits(old, new, -roll * step, 1f - roll * 1.6f, stillToo = false)
-        digits(new, old, (1f - roll) * step, roll * 1.6f - 0.6f, stillToo = true)
+        for (n in 1..new.length) {
+            val i = new.length - n
+            val changed = old.getOrNull(old.length - n) != new[i]
+            val y = if (changed) baseline + (1f - roll) * step else baseline
+            faded(clockPaint, if (changed) roll * 1.6f - 0.6f else 1f) { canvas.drawText(new, i, i + 1, newX(n) - shift(n) * (1f - roll), y, it) }
+        }
     }
 
     /** Draws with [paint] faded to [alpha], its shadow included (Android leaves a see-through shadow colour as it is). */
