@@ -52,9 +52,9 @@ class ScreenshotTest {
     }
 
     private val evening = ZonedDateTime.of(2026, 12, 22, 21, 23, 0, 0, ZoneId.of("America/Los_Angeles"))
-    private val rain = Weather(51, 61, day = false, high = 55, low = 44, rain = "Rain until 11 PM")
-    private val clear = Weather(64, 0, day = true, high = 68, low = 49, rain = null)
-    private val cloudy = Weather(47, 2, day = true, high = 52, low = 41, rain = null)
+    private val rain = Weather(51, 61, day = false, rain = "Rain until 11 PM")
+    private val clear = Weather(64, 0, day = true, rain = null)
+    private val cloudy = Weather(47, 2, day = true, rain = null)
     private val dreams get() = Track("Dreams", "Fleetwood Mac", art)
 
     private fun shot(name: String, setup: SaverView.() -> Unit) {

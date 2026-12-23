@@ -333,7 +333,7 @@ class SaverView(context: Context) : FrameLayout(context) {
         val icon = 30 * dp
         val sky = sky(wx.code)
         val temp = "${wx.temperature}°"
-        val note = wx.rain ?: listOfNotNull(sky.label, wx.high?.let { "H $it°" }, wx.low?.let { "L $it°" }).joinToString("  ·  ")
+        val note = wx.rain ?: sky.label
         val tempAt = icon + 12 * dp
         val noteAt = tempAt + tempPaint.measureText(temp) + 16 * dp
         val weatherWidth = noteAt + notePaint.measureText(note)
