@@ -134,16 +134,28 @@ class SaverView(context: Context) : FrameLayout(context) {
             current?.let(done)
             current = photo
             redraw()
-            photo.clip?.let(clip::play)
             return
         }
         incoming = photo
         onFaded = done
         fade = 0f
+        // A motion photo comes in as its clip, which ends on the still: showing the still first would give it away.
+        val file = photo.clip ?: return startFade(CROSSFADE_MS)
+        clip.play(
+            file,
+            onShowing = { clipLeads = true; startFade(CLIP_FADE_MS) },
+            onFailed = { if (clipLeads) { clipLeads = false; redraw() } else if (incoming === photo) startFade(CROSSFADE_MS) },
+        )
+    }
+
+    /** The incoming image is being shown by its clip, so the still isn't drawn yet. */
+    private var clipLeads = false
+
+    private fun startFade(ms: Long) {
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = CROSSFADE_MS
+            duration = ms
             interpolator = DecelerateInterpolator(1.2f)
-            addUpdateListener { fade = it.animatedValue as Float }
+            addUpdateListener { fade = it.animatedValue as Float; if (clipLeads) clip.alpha = fade }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: android.animation.Animator) = finishFade()
             })
@@ -165,12 +177,14 @@ class SaverView(context: Context) : FrameLayout(context) {
         fade = 0f
         if (old != null) onFaded?.invoke(old)
         onFaded = null
-        next.clip?.let(clip::play)
+        // From here the still waits under the clip, for when it ends.
+        if (clipLeads) { clipLeads = false; clip.alpha = 1f }
     }
 
     /** Everything still held, for the caller to recycle when the dream ends. */
     fun release(): List<Photo> {
         clip.stop()
+        clipLeads = false
         animator?.let { animator = null; it.removeAllListeners(); it.cancel() }
         return listOfNotNull(current, incoming).also { current = null; incoming = null; redraw() }
     }
@@ -218,7 +232,7 @@ class SaverView(context: Context) : FrameLayout(context) {
         val from = current
         val to = incoming
         if (from == null) canvas.drawRect(0f, 0f, w, h, emptyPaint) else drawPhoto(canvas, from, 255)
-        if (to != null) drawPhoto(canvas, to, (fade * 255).toInt())
+        if (to != null && !clipLeads) drawPhoto(canvas, to, (fade * 255).toInt())
     }
 
     private fun drawOverlay(canvas: Canvas) {
@@ -455,6 +469,8 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     companion object {
         const val CROSSFADE_MS = 2_500L
+        /** The desktop holds a clip's first frame for 1.4 s (.dev/tv-photos), so it starts moving as this fade ends. */
+        private const val CLIP_FADE_MS = 1_700L
         private const val ROLL_MS = 800L
         private const val SWAP_MS = 1_000L
         /** Devin wants the clock to take no more than a sixth of the screen: this makes the digits under 90 of its 540 dp. */

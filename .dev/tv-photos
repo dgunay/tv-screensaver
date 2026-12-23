@@ -27,6 +27,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
+RECIPE = 2  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
 
@@ -109,9 +110,10 @@ def motion(src, w, h, still, work, out):
     raw.write_bytes(src.read_bytes()[starts[-1]:])
     # The clip covers the same part of the screen as the photo: all of it, or the middle of the blurred backing.
     pw = 1920 if w / h >= 1.25 else round(1080 * w / h / 2) * 2
-    fit = f"[1:v]scale={pw}:1080:force_original_aspect_ratio=increase,crop={pw}:1080,setsar=1[v];[0:v][v]overlay=(W-w)/2:0:shortest=1,fps=30,format=yuv420p"
+    # The first frame holds for 1.4 s while the TV fades it in (SaverView's CLIP_FADE_MS).
+    fit = f"[1:v]fps=30,tpad=start_duration=1.4:start_mode=clone,scale={pw}:1080:force_original_aspect_ratio=increase,crop={pw}:1080,setsar=1[v];[0:v][v]overlay=(W-w)/2:0:shortest=1,fps=30,format=yuv420p"
     subprocess.run(["nice", "-n", "15", "ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30", "-i", still, "-i", raw, "-filter_complex", fit,
-                    "-t", "6", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-map_metadata", "-1", "-movflags", "+faststart", made],
+                    "-t", "7.4", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-map_metadata", "-1", "-movflags", "+faststart", made],
                    check=True, capture_output=True, text=True, timeout=180)
     os.rename(made, out)
 
@@ -187,7 +189,7 @@ def prepare():
         if not src.is_file() or src.name.startswith(".") or src.suffix.lower() not in TYPES: continue
         st = src.stat()
         # The name changes with the content, so a replaced photo reaches the TV as a new one.
-        key = hashlib.sha1(f"{src.name}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:8]
+        key = hashlib.sha1(f"{RECIPE}|{src.name}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:8]
         stem = re.sub(r"[^A-Za-z0-9_-]", "_", src.stem)[:60] + "-" + key
         out = READY / f"{stem}.jpg"
         if not out.exists():
