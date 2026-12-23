@@ -28,7 +28,6 @@ import kotlin.math.sin
  */
 class SaverView(context: Context) : View(context) {
     private val dp = resources.displayMetrics.density
-    private val flex = resources.getFont(R.font.roboto_flex)
 
     var now: ZonedDateTime = ZonedDateTime.now()
         set(value) { field = value; invalidate() }
@@ -98,38 +97,22 @@ class SaverView(context: Context) : View(context) {
 
     // ---- Paints -------------------------------------------------------------------------------------------------
 
-    private fun text(size: Float, variation: String, color: Int = Color.WHITE) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = flex
+    private fun text(size: Float, font: Int, color: Int = Color.WHITE) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = resources.getFont(font)
         textSize = size * dp
-        fontVariationSettings = variation
         this.color = color
         setShadowLayer(10 * dp, 0f, 1 * dp, 0x55000000)
     }
 
-    // The clock: Roboto Flex, heavy, tall optical size, in a colour taken from the image. Its width axis is set per
-    // time so it always fills the same box: 9:23 is set wide, 12:48 condensed (see fitClock).
-    private val clockPaint = text(168f, clockVariation(151)).apply { letterSpacing = -0.02f }
-    private var fittedTime = ""
-    private fun clockVariation(width: Int) = "'wght' 560, 'wdth' $width, 'opsz' 144, 'GRAD' 0"
-
-    private fun fitClock(time: String) {
-        if (time == fittedTime) return
-        fittedTime = time
-        val box = CLOCK_BOX_DP * dp
-        var wdth = 151
-        while (true) {
-            clockPaint.fontVariationSettings = clockVariation(wdth)
-            if (wdth <= 80 || clockPaint.measureText(time) <= box) break
-            wdth -= 3
-        }
-    }
-    private val datePaint = text(25f, "'wght' 480, 'wdth' 110, 'opsz' 24")
-    private val tempPaint = text(25f, "'wght' 560, 'wdth' 110, 'opsz' 24")
-    private val notePaint = text(21f, "'wght' 400, 'wdth' 105, 'opsz' 20", 0xC8FFFFFF.toInt())
-    private val trackPaint = text(25f, "'wght' 620, 'wdth' 105, 'opsz' 24")
-    private val artistPaint = text(20f, "'wght' 420, 'wdth' 105, 'opsz' 20", 0xC8FFFFFF.toInt())
-    private val captionPaint = text(17f, "'wght' 460, 'wdth' 100, 'opsz' 17", 0xDDFFFFFF.toInt())
-    private val creditPaint = text(14.5f, "'wght' 400, 'wdth' 100, 'opsz' 14", 0x9EFFFFFF.toInt())
+    // The launcher's fonts: rounded Google Sans Flex for the clock, Manrope for everything else.
+    private val clockPaint = text(CLOCK_DP, R.font.gsf_clock).apply { letterSpacing = -0.04f }
+    private val datePaint = text(25f, R.font.manrope_500)
+    private val tempPaint = text(25f, R.font.manrope_600)
+    private val notePaint = text(21f, R.font.manrope_400, 0xC8FFFFFF.toInt())
+    private val trackPaint = text(25f, R.font.manrope_700)
+    private val artistPaint = text(20f, R.font.manrope_400, 0xC8FFFFFF.toInt())
+    private val captionPaint = text(17f, R.font.manrope_500, 0xDDFFFFFF.toInt())
+    private val creditPaint = text(14.5f, R.font.manrope_400, 0x9EFFFFFF.toInt())
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val scrimPaint = Paint()
     private val emptyPaint = Paint()
@@ -194,11 +177,10 @@ class SaverView(context: Context) : View(context) {
     private fun drawClock(canvas: Canvas, left: Float, bottom: Float, accent: Int): Float {
         val time = (if (is24h) TIME_24 else TIME_12).format(now)
         clockPaint.color = accent
-        fitClock(time)
         // Without weather the clock takes the bottom line itself.
         val clockBaseline = if (weather == null) bottom else bottom - 46 * dp
-        canvas.drawText(time, left - 6 * dp, clockBaseline, clockPaint)
-        var edge = left - 6 * dp + clockPaint.measureText(time)
+        canvas.drawText(time, left - 1 * dp, clockBaseline, clockPaint)
+        var edge = left - 1 * dp + clockPaint.measureText(time)
 
         val date = DATE.format(now)
         canvas.drawText(date, left, clockBaseline - clockPaint.textSize * 0.72f - 26 * dp, datePaint)
@@ -277,8 +259,8 @@ class SaverView(context: Context) : View(context) {
 
     companion object {
         const val CROSSFADE_MS = 2_500L
-        /** The widest the clock gets; the right column has the rest. */
-        const val CLOCK_BOX_DP = 420
+        /** Devin wants the clock to take no more than a sixth of the screen: this makes the digits under 90 of its 540 dp. */
+        private const val CLOCK_DP = 120f
         private val DATE = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)
         private val TIME_12 = DateTimeFormatter.ofPattern("h:mm", Locale.US)
         private val TIME_24 = DateTimeFormatter.ofPattern("H:mm", Locale.US)
