@@ -1,0 +1,16 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# Signing key and AGP cache; keep on disk so installs keep one signature, never commit.
+.android/
+# Regenerated renders and test caches
+app/screenshots/
+.m2/
+.java/
+.claude/
+# Devin's photos and TV screenshots
+photos/
+reference/

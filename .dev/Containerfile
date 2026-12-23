@@ -1,0 +1,11 @@
+# Build toolchain (copied from ~/code/android/launcher): JDK 21, SDK platform 36, build-tools 36.0.0. Same base as Hex's, without the NDK.
+FROM docker.io/library/eclipse-temurin:21-jdk-jammy
+RUN apt-get update && apt-get install -y --no-install-recommends unzip curl && rm -rf /var/lib/apt/lists/*
+ENV ANDROID_HOME=/opt/android-sdk
+ENV PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
+RUN mkdir -p $ANDROID_HOME/cmdline-tools && cd /tmp \
+ && curl -fsSLo tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+ && unzip -q tools.zip && mv cmdline-tools $ANDROID_HOME/cmdline-tools/latest && rm tools.zip \
+ && yes | sdkmanager --licenses >/dev/null \
+ && sdkmanager "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" "platform-tools" >/dev/null \
+ && chmod -R a+rX $ANDROID_HOME
