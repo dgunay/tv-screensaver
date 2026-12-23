@@ -11,7 +11,6 @@ import kotlin.math.roundToInt
 
 /**
  * The weather, from Open-Meteo (no account or key), for a location rounded to a tenth of a degree (about 10 km).
- * Adapted from ~/code/android/launcher's Weather.kt.
  */
 data class Weather(
     val temperature: Int,

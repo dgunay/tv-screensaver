@@ -4,6 +4,9 @@
   tv-photos          run forever (the systemd user service, .dev/tv-photos.service)
   tv-photos --once   one pass, then exit; fails if the TV couldn't be reached
 
+The TV's address is `tv.address` in local.properties, or TV in the environment. Needs adb, ImageMagick 7 and ffmpeg.
+Tailscale is optional: without it, put images in photos/ yourself.
+
 Every few seconds: images waiting in Tailscale's inbox (sent from the phone's share sheet) move to photos/; other
 files stay in the inbox. Each image is cut to the TV's size in photos/.tv/, without its metadata (so no location),
 and the TV's folder is made to match: new ones copied, deleted ones removed.
@@ -26,12 +29,23 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-PHOTOS = Path(os.environ.get("TV_PHOTOS", Path(__file__).resolve().parent.parent / "photos"))
+REPO = Path(__file__).resolve().parent.parent
+
+
+def setting(key):
+    """A value from local.properties, or None."""
+    try: lines = (REPO / "local.properties").read_text().splitlines()
+    except FileNotFoundError: return None
+    return next((v.strip() for k, eq, v in (l.partition("=") for l in lines) if eq and k.strip() == key and v.strip()), None)
+
+
+PHOTOS = Path(os.environ.get("TV_PHOTOS", REPO / "photos"))
 READY = PHOTOS / ".tv"
 PLACES = Path.home() / ".cache/tv-photos/places.tsv"
-SRGB = Path("/usr/share/ghostscript/iccprofiles/srgb.icc")
+# Phones save wide-gamut colours, which look dull on the TV unless converted with an sRGB profile. Ghostscript and colord have one.
+SRGB = next((p for p in map(Path, ("/usr/share/ghostscript/iccprofiles/srgb.icc", "/usr/share/color/icc/ghostscript/srgb.icc", "/usr/share/color/icc/colord/sRGB.icc")) if p.exists()), None)
 SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
-TV = os.environ.get("TV", "192.168.1.87:5555")
+TV = os.environ.get("TV") or setting("tv.address")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
 CLIPS = {".mov", ".mp4"}
@@ -147,7 +161,7 @@ def load(src, work, name="in"):
     # A plain name: ImageMagick gives characters like [ and % in file names a meaning.
     plain = work / (name + src.suffix.lower()); shutil.copyfile(src, plain)
     upright = work / f"{name}.miff"
-    magick(f"{plain}[0]", "-auto-orient", *(["-profile", SRGB] if SRGB.exists() else []), "-colorspace", "sRGB", "-resize", "3840x3840>", upright)
+    magick(f"{plain}[0]", "-auto-orient", *(["-profile", SRGB] if SRGB else []), "-colorspace", "sRGB", "-resize", "3840x3840>", upright)
     return plain, upright
 
 
@@ -433,12 +447,18 @@ def sync(want):
 
 def main():
     once = "--once" in sys.argv
-    os.umask(0o077)  # photos are Devin's own
+    os.umask(0o077)  # the photos are private
+    missing = [t for t in ("adb", "magick", "ffmpeg", "ffprobe") if not shutil.which(t)]
+    if missing: sys.exit(f"tv-photos needs {', '.join(missing)}: install adb, ImageMagick 7 and ffmpeg")
+    if not TV: sys.exit("tv-photos doesn't know the TV: put tv.address=<its IP>:5555 in local.properties")
+    if not SRGB: log("no sRGB profile found (install ghostscript or colord): some phone photos may look dull")
+    if not os.path.exists(SOCKET): log("Tailscale isn't running here: only photos/ is watched")
     READY.mkdir(parents=True, exist_ok=True)
     synced, retry_at, complaint = None, 0, None
     while True:
         trouble = None
-        try: receive()
+        try:
+            if os.path.exists(SOCKET): receive()
         except (OSError, http.client.HTTPException, ValueError) as e: trouble = f"inbox: {e}"
         try: waiting = unpack()
         except OSError as e: waiting = False; trouble = f"zip: {e}"

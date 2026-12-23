@@ -1,0 +1,11 @@
+# Copy to local.properties (gitignored) and fill in.
+
+# The TV's IP address and adb port, for .dev/droid tv-install and .dev/tv-photos.
+tv.address=192.168.1.50:5555
+
+# Where the weather is for. Rounded to a tenth of a degree (about 10 km) before use. Leave out for no weather.
+weather.lat=40.7
+weather.lon=-74.0
+
+# "celsius" shows only Celsius. The default shows Fahrenheit and Celsius side by side.
+#weather.unit=celsius

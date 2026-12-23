@@ -8,7 +8,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
 image=tv-screensaver-android-build
 adb=${ADB:-adb}
-tv=${TV:-192.168.1.87:5555}
+# The TV's address: TV in the environment, or tv.address in local.properties.
+tv=${TV:-$(sed -n 's/^ *tv\.address *= *//p' "$repo/local.properties" 2>/dev/null | tr -d ' \r' | tail -1)}
 podman image exists $image || podman build -t $image -f "$here/Containerfile" "$here"
 # Leave two cores to the desktop and run at low priority, so builds never make the UI stutter.
 cpus=$(( $(nproc) > 3 ? $(nproc) - 2 : 1 ))
@@ -24,9 +25,11 @@ case "${1:-build}" in
   test) run ./gradlew testDebugUnitTest ;;
   shots) run ./gradlew recordRoborazziDebug ;;
   tv-install)
+    [ -n "$tv" ] || { echo "Put tv.address=<the TV's IP>:5555 in local.properties first." >&2; exit 1; }
     "$adb" connect "$tv" >/dev/null
+    "$adb" -s "$tv" get-state >/dev/null || { echo "Can't use the TV at $tv: is network debugging on, and this computer allowed on the TV?" >&2; exit 1; }
     export ANDROID_SERIAL=$tv
-    # Don't interrupt Devin: refuse while the screen is in use for media unless FORCE=1.
+    # Don't interrupt: refuse while the screen is in use for media unless FORCE=1.
     if [ -z "${FORCE:-}" ] && "$adb" shell dumpsys media_session | grep -q 'state=PlaybackState {state=3'; then
       echo "Something is playing on the TV; not installing (FORCE=1 to override)." >&2; exit 1
     fi

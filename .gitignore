@@ -11,8 +11,9 @@ app/screenshots/
 .m2/
 .java/
 .claude/
-# Devin's photos and TV screenshots
+# Your photos, and screenshots of the TV
 photos/
 reference/
 # Working notes for agents, local only
 AGENTS.md
+CLAUDE.md

@@ -1,4 +1,4 @@
-# Build toolchain (copied from ~/code/android/launcher): JDK 21, SDK platform 36, build-tools 36.0.0. Same base as Hex's, without the NDK.
+# Build toolchain: JDK 21, SDK platform 36, build-tools 36.0.0.
 FROM docker.io/library/eclipse-temurin:21-jdk-jammy
 RUN apt-get update && apt-get install -y --no-install-recommends unzip curl && rm -rf /var/lib/apt/lists/*
 ENV ANDROID_HOME=/opt/android-sdk

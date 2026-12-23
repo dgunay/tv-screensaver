@@ -2,7 +2,8 @@
 Description=Photos for the TV screensaver (Tailscale inbox and photos/ to the TV)
 
 [Service]
-ExecStart=%h/code/android/tv-screensaver/.dev/tv-photos
+# REPO stands for this repo's folder; the README has the command that fills it in.
+ExecStart="REPO/.dev/tv-photos"
 Restart=on-failure
 RestartSec=30
 Nice=15
