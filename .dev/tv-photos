@@ -14,8 +14,8 @@ places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos wer
 
 A motion photo's clip is cut to match its still, without sound, and goes along as `name.mp4`.
 
-Vertical and square photos are shown whole, and the text goes beside them: `name.side` tells the app where. Two very tall
-stills with similar colours share the screen.
+Vertical and square photos are shown whole on the right, and the text always goes in the same place on the left: `name.side`
+tells the app where. Two very tall stills with similar colours share the screen.
 """
 import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
@@ -30,7 +30,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
-RECIPE = 6  # raise it when images or clips are made differently, and all are made again
+RECIPE = 8  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
 
@@ -107,17 +107,17 @@ def look(src):
 
 
 FINISH = ["-colorspace", "sRGB", "-strip", "-quality", "90"]
-CARD_H, MARGIN, GAP = 984, 48, 24  # a card's full height, its distance from the screen's edge, and from another card
-MAX_CARD, MAX_BLUR = 780, 830  # widths of a photo with text beside it
-TEXT_EDGE, TEXT_GAP, TEXT = 120, 108, 620  # the text's distance from the screen's edge and from a photo, and its usual width
-SOFT = 0.018  # detail along a photo's edge, below which it's soft enough to sit on its own blur
+CARD_H, GAP = 984, 24  # a card's full height, and its distance from another card
+MAX_CARD = 780  # the width of a single photo
+AREA = 940, 1872  # photos are centred between these, whatever their shape
+TEXT = 120  # where the text starts
 
 
 def even(x): return round(x / 2) * 2
 
 
 def convert(src, out):
-    """Fills 1920x1080. Vertical and square images are shown whole, see [beside]."""
+    """Fills 1920x1080. Vertical and square images are shown whole, see [cards]."""
     with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
         d = Path(d); made = d / "out.jpg"
         _, upright = load(src, d)
@@ -125,25 +125,22 @@ def convert(src, out):
         if w / h >= 1.25:
             box, mask = (0, 0, 1920, 1080), None
             magick(upright, "-resize", "1920x1080^", "-gravity", "center", "-extent", "1920x1080", *FINISH, made)
-        else: box, mask = beside(upright, w / h, flip(src.name), d, made, out.with_suffix(".side"))
+        else:
+            cw = min(MAX_CARD, CARD_H * w / h)
+            boxes, masks = cards([upright], [(even(cw), even(cw * h / w))], d, made, out.with_suffix(".side"))
+            box, mask = boxes[0], masks[0]
         try: motion(src, box, mask, made, d, out.with_suffix(".mp4"))
         except (subprocess.SubprocessError, OSError) as e: log("no clip from", src.name, "-", (getattr(e, "stderr", None) or str(e)).strip()[-200:])
         os.rename(made, out)
-
-
-def flip(name): return hashlib.sha1(name.encode()).digest()[0] % 2 == 0
-
-
-def place_text(side, photo_right, left, right):
-    """Tells the app where the text goes: which way it's aligned, the edge it's aligned to, and how wide it may be."""
-    side.write_text(f"right {right} {right - left}" if photo_right else f"left {left} {right - left}")
 
 
 def glow(uprights, out):
     """A backdrop of nothing but the photos' colours, very blurred, and dark enough for white text."""
     small = out.with_name("glow.miff")
     magick(*uprights, "-alpha", "off", "-resize", f"{32 // len(uprights)}x18!", "+append", "-virtual-pixel", "edge", "-blur", "0x5", "-modulate", "100,135", small)
-    mean, top = map(float, magick(small, "-colorspace", "Gray", "-format", "%[fx:mean] %[fx:maxima]", "info:").split())
+    mean = float(magick(small, "-colorspace", "Gray", "-format", "%[fx:mean]", "info:"))
+    # The strongest single colour counts too: a pure blue is dark as greys go, but still glares.
+    top = float(magick(small, "-separate", "-evaluate-sequence", "max", "-format", "%[fx:maxima]", "info:"))
     gain = min(0.21 / max(mean, 0.01), 0.36 / max(top, 0.01), 0.8)
     # The grain hides the steps between such close, dark shades.
     magick(small, "-evaluate", "multiply", gain, "-filter", "Cubic", "-resize", "1920x1080!", "-attenuate", "0.12", "+noise", "Gaussian", out)
@@ -159,49 +156,29 @@ def add_card(canvas, upright, box, work):
     return mask
 
 
-def beside(upright, shape, right, work, made, side):
-    """A whole photo with the text beside it: against the screen's side, full height over a blurred copy of itself, if the
-    edge facing the text is soft; else a rounded card next to the text, the two centred together over a glow of the photo's
-    colours. Returns where the photo is, and the card's shape if it's one."""
-    edge = float(magick(upright, "-colorspace", "Gray", "-resize", "200x200!", "-gravity", "west" if right else "east", "-crop", "20x200+0+0", "+repage",
-                        "(", "+clone", "-blur", "0x3", ")", "-compose", "difference", "-composite", "-format", "%[fx:mean]", "info:"))
-    if edge < SOFT and 1080 * shape <= MAX_BLUR:
-        w = even(1080 * shape)
-        box = (1920 - w if right else 0, 0, w, 1080)
-        magick("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "36,65", ")",
-               "(", upright, "-resize", f"{w}x1080!", ")", "-gravity", "northwest", "-geometry", f"+{box[0]}+0", "-composite", *FINISH, made)
-        # At the far side, so left-aligned when the photo is on the right.
-        if right: place_text(side, False, TEXT_EDGE, box[0] - 40)
-        else: place_text(side, True, w + 40, 1920 - TEXT_EDGE)
-        return box, None
-    w = even(min(MAX_CARD, CARD_H * shape)); h = even(w / shape)
-    start = min((1920 - w - TEXT_GAP - TEXT) // 2 + w + TEXT_GAP, 1060)  # where the text starts, mirrored if the photo is on the right
-    x = even(start - TEXT_GAP - w)
-    if right:
-        x = 1920 - x - w
-        place_text(side, True, 40, 1920 - start)
-    else: place_text(side, False, start, 1880)
-    box, canvas = (x, even((1080 - h) / 2), w, h), work / "canvas.miff"
-    glow([upright], canvas)
-    mask = add_card(canvas, upright, box, work)
+def cards(uprights, sizes, work, made, side):
+    """Whole photos as rounded cards, centred in [AREA] over a glow of their colours. Returns where each is, and its shape."""
+    canvas = work / "canvas.miff"
+    glow(uprights, canvas)
+    x = first = even((sum(AREA) - sum(w for w, _ in sizes) - GAP * (len(sizes) - 1)) / 2)
+    boxes, masks = [], []
+    for upright, (w, h) in zip(uprights, sizes):
+        boxes.append((x, even((1080 - h) / 2), w, h))
+        masks.append(add_card(canvas, upright, boxes[-1], work))
+        x += w + GAP
+    # For the app: how the text is aligned, the edge it's aligned to, and how wide it may be.
+    side.write_text(f"left {TEXT} {first - 20 - TEXT}")
     magick(canvas, *FINISH, made)
-    return box, mask
+    return boxes, masks
 
 
 def convert_pair(one, two, out):
     """Two very tall photos, whole and side by side, and the text beside them."""
     with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
-        d = Path(d); made, canvas = d / "out.jpg", d / "canvas.miff"
+        d = Path(d); made = d / "out.jpg"
         photos = [load(p, d, n)[1] for p, n in ((one, "one"), (two, "two"))]
-        widths = [even(CARD_H * int(w) / int(h)) for w, h in (magick("identify", "-format", "%w %h", p).split() for p in photos)]
-        total, right = sum(widths) + GAP, flip(out.name)
-        x = even(1920 - MARGIN - total) if right else MARGIN
-        glow(photos, canvas)
-        add_card(canvas, photos[0], (x, MARGIN, widths[0], CARD_H), d)
-        add_card(canvas, photos[1], (x + widths[0] + GAP, MARGIN, widths[1], CARD_H), d)
-        if right: place_text(out.with_suffix(".side"), False, TEXT_EDGE, x - 20)
-        else: place_text(out.with_suffix(".side"), True, x + total + 20, 1920 - TEXT_EDGE)
-        magick(canvas, *FINISH, made)
+        shapes = [int(w) / int(h) for w, h in (magick("identify", "-format", "%w %h", p).split() for p in photos)]
+        cards(photos, [(even(CARD_H * x), CARD_H) for x in shapes], d, made, out.with_suffix(".side"))
         os.rename(made, out)
 
 
