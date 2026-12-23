@@ -1,0 +1,107 @@
+package dev.devin.tvscreensaver
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/**
+ * Renders the screensaver at the TV's size (1920×1080 px, 960×540 dp at density 320) into app/screenshots/
+ * (`.dev/droid shots`), with sample images and sample data, so the design can be judged without the TV.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = ScreenshotTest.TV)
+class ScreenshotTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val w = 1920
+    private val h = 1080
+
+    /** The sample images go through the same decoding as on the TV: from a folder, with sidecar captions. */
+    private val folder by lazy {
+        tmp.newFolder("photos").also { dir ->
+            for (name in listOf("catskills", "york-harbor", "labrador", "fuji", "grande-jatte")) {
+                for (ext in listOf("jpg", "txt")) {
+                    javaClass.getResourceAsStream("/samples/$name.$ext")?.use { s -> File(dir, "$name.$ext").outputStream().use { s.copyTo(it) } }
+                }
+            }
+        }
+    }
+
+    private fun photo(name: String) = loadPhoto(File(folder, "$name.jpg"), w, h)!!
+
+    private val art by lazy {
+        val full = javaClass.getResourceAsStream("/samples/album-art.jpg")!!.use { BitmapFactory.decodeStream(it) }
+        squareCopy(full, (92 * 2f).toInt())
+    }
+
+    private val evening = ZonedDateTime.of(2026, 12, 22, 21, 23, 0, 0, ZoneId.of("America/Los_Angeles"))
+    private val rain = Weather(51, 61, day = false, high = 55, low = 44, rain = "Rain until 11 PM")
+    private val clear = Weather(64, 0, day = true, high = 68, low = 49, rain = null)
+    private val cloudy = Weather(47, 2, day = true, high = 52, low = 41, rain = null)
+    private val dreams get() = Track("Dreams", "Fleetwood Mac", art)
+
+    private fun shot(name: String, setup: SaverView.() -> Unit) {
+        val view = SaverView(context).apply { now = evening; setup() }
+        view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, w, h)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        bitmap.captureRoboImage("screenshots/$name.png")
+    }
+
+    /** Everything at once, on a bright sunset: the hardest case for legibility. */
+    @Test fun everything() = shot("1-everything") {
+        show(photo("catskills"), animate = false); weather = rain; track = dreams
+    }
+
+    @Test fun noMusic() = shot("2-no-music") {
+        show(photo("york-harbor"), animate = false); weather = clear
+    }
+
+    @Test fun crossfade() = shot("3-crossfade") {
+        showMidFade(photo("labrador"), photo("fuji"), 0.4f); weather = cloudy; track = dreams
+    }
+
+    /** The widest time and long names: they shorten rather than collide. */
+    @Test fun longTitles() = shot("4-long-titles") {
+        now = evening.withHour(12).withMinute(48)
+        show(photo("fuji"), animate = false); weather = rain
+        track = Track("Everything Now (Continued) — Live at Madison Square Garden, Night Two", "Arcade Fire, Owen Pallett and the Orchestra", art)
+    }
+
+    /** Weather and Spotify both failed, and the image has no caption: images and the clock still show. */
+    @Test fun offline() = shot("5-offline") {
+        show(photo("grande-jatte"), animate = false)
+    }
+
+    /** Nothing pushed to the photos folder yet. */
+    @Test fun noPhotos() = shot("6-no-photos") { weather = clear; track = Track("Dreams", "Fleetwood Mac", null) }
+
+    @Test fun decodesNoBiggerThanTheScreenNeeds() {
+        for (name in listOf("catskills", "york-harbor", "labrador", "fuji", "grande-jatte")) {
+            val b = photo(name).bitmap
+            val cover = maxOf(w.toFloat() / b.width, h.toFloat() / b.height)
+            assertTrue("$name: ${b.width}x${b.height} doesn't cover the screen", b.width * cover >= w - 1 && b.height * cover >= h - 1)
+        }
+    }
+
+    companion object {
+        const val TV = "w960dp-h540dp-land-television-xhdpi"
+    }
+}

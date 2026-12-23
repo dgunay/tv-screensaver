@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# droid build [gradle args]  - build in the container (default: assembleDebug)
+# droid test                 - unit tests in the container
+# droid shots                - render the screensaver to app/screenshots/ (Robolectric + Roborazzi)
+# droid tv-install           - build release and install it on the TV over adb (refuses while something plays)
+# droid shell                - shell in the container
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
+image=tv-screensaver-android-build
+adb=${ADB:-adb}
+tv=${TV:-192.168.1.87:5555}
+podman image exists $image || podman build -t $image -f "$here/Containerfile" "$here"
+# Leave two cores to the desktop and run at low priority, so builds never make the UI stutter.
+cpus=$(( $(nproc) > 3 ? $(nproc) - 2 : 1 ))
+run() {
+  nice -n 15 podman run --rm --cpus=$cpus $([ -t 0 ] && echo -it) --userns=keep-id \
+    -e HOME=/home/builder -e GRADLE_USER_HOME=/home/builder/.gradle -e ANDROID_USER_HOME="$repo/.android" \
+    -e SAVER_VERSION_CODE="$(( ($(date +%s) - 1767225600) / 60 ))" \
+    -e SAVER_BUILD="$(git -C "$repo" describe --always --dirty=+ 2>/dev/null || echo dev) $(date '+%b %-d %-I:%M %p')" \
+    -v tv-screensaver-android-home:/home/builder:U -v "$repo:$repo" -w "$repo" $image "$@"
+}
+case "${1:-build}" in
+  build) shift || true; run ./gradlew "${@:-assembleDebug}" ;;
+  test) run ./gradlew testDebugUnitTest ;;
+  shots) run ./gradlew recordRoborazziDebug ;;
+  tv-install)
+    "$adb" connect "$tv" >/dev/null
+    export ANDROID_SERIAL=$tv
+    # Don't interrupt Devin: refuse while the screen is in use for media unless FORCE=1.
+    if [ -z "${FORCE:-}" ] && "$adb" shell dumpsys media_session | grep -q 'state=PlaybackState {state=3'; then
+      echo "Something is playing on the TV; not installing (FORCE=1 to override)." >&2; exit 1
+    fi
+    # Release, not debug: the TV is slow.
+    run ./gradlew assembleRelease
+    "$adb" install -r "$repo/app/build/outputs/apk/release/app-release.apk" ;;
+  shell) shift; run bash "$@" ;;
+  *) sed -n 2,7p "$0"; exit 2 ;;
+esac
