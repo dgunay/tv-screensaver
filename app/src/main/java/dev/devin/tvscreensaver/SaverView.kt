@@ -12,6 +12,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import java.time.ZonedDateTime
@@ -32,7 +33,34 @@ class SaverView(context: Context) : FrameLayout(context) {
     private val dp = resources.displayMetrics.density
 
     var now: ZonedDateTime = ZonedDateTime.now()
+        set(value) {
+            val before = field
+            field = value
+            // Only for a single minute passing: after a longer gap the clock just shows the time.
+            if (isAttachedToWindow && value.toEpochSecond() / 60 == before.toEpochSecond() / 60 + 1) startRoll()
+            invalidate()
+        }
+
+    /** How far the clock has rolled from the minute before to this one, 0 to 1. Settable for renders. */
+    var roll = 1f
         set(value) { field = value; invalidate() }
+    private var roller: ValueAnimator? = null
+
+    private fun startRoll() {
+        roller?.cancel()
+        roller = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ROLL_MS
+            interpolator = OvershootInterpolator(1.1f) // digits land with a little spring
+            addUpdateListener { roll = it.animatedValue as Float }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        roller?.cancel()
+        roll = 1f
+        super.onDetachedFromWindow()
+    }
     var is24h = false
         set(value) { field = value; invalidate() }
     var weather: Weather? = null
@@ -110,7 +138,7 @@ class SaverView(context: Context) : FrameLayout(context) {
         typeface = resources.getFont(font)
         textSize = size * dp
         this.color = color
-        setShadowLayer(10 * dp, 0f, 1 * dp, 0x55000000)
+        shadow(this, 1f)
     }
 
     // The launcher's fonts: rounded Google Sans Flex for the clock, Manrope for everything else.
@@ -149,8 +177,8 @@ class SaverView(context: Context) : FrameLayout(context) {
         if (to != null) drawPhoto(canvas, to, (fade * 255).toInt())
         canvas.drawRect(0f, 0f, w, h, scrimPaint)
 
-        // Burn-in: the text wanders a few dp, one step a minute, never repeating soon.
-        val minute = now.toEpochSecond() / 60
+        // Burn-in: the text wanders a few dp, one step a minute, never repeating soon. It glides there as the clock rolls.
+        val minute = now.toEpochSecond() / 60 - 1 + roll.toDouble()
         val dx = (14 * dp * sin(2 * PI * minute / 37)).toFloat()
         val dy = (8 * dp * sin(2 * PI * minute / 23)).toFloat()
 
@@ -184,11 +212,13 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     /** Date, clock and weather, stacked up from [bottom] at [left]. Returns the right edge of what it drew. */
     private fun drawClock(canvas: Canvas, left: Float, bottom: Float, accent: Int): Float {
-        val time = (if (is24h) TIME_24 else TIME_12).format(now)
+        val format = if (is24h) TIME_24 else TIME_12
+        val time = format.format(now)
         clockPaint.color = accent
         // Without weather the clock takes the bottom line itself.
         val clockBaseline = if (weather == null) bottom else bottom - 46 * dp
-        canvas.drawText(time, left - 1 * dp, clockBaseline, clockPaint)
+        if (roll == 1f) canvas.drawText(time, left - 1 * dp, clockBaseline, clockPaint)
+        else drawRoll(canvas, format.format(now.minusMinutes(1)), time, left - 1 * dp, clockBaseline)
         var edge = left - 1 * dp + clockPaint.measureText(time)
 
         val date = DATE.format(now)
@@ -208,6 +238,36 @@ class SaverView(context: Context) : FrameLayout(context) {
         canvas.drawText(note, x, bottom, notePaint)
         return maxOf(edge, x + notePaint.measureText(note))
     }
+
+    /** The digits that changed roll up into place, as on the launcher's clock; the rest stay still. */
+    private fun drawRoll(canvas: Canvas, old: String, new: String, left: Float, baseline: Float) {
+        val step = clockPaint.textSize * 0.45f
+        fun digits(of: String, other: String, y: Float, changedAlpha: Float, stillToo: Boolean) {
+            for (i in of.indices) {
+                // Matched from the right, so 9:59 to 10:00 lines the minutes up.
+                val changed = other.getOrNull(i - of.length + other.length) != of[i]
+                if (!changed && !stillToo) continue
+                val x = left + clockPaint.measureText(of, 0, i)
+                faded(clockPaint, if (changed) changedAlpha else 1f) { canvas.drawText(of, i, i + 1, x, if (changed) baseline + y else baseline, it) }
+            }
+        }
+        digits(old, new, -roll * step, 1f - roll * 1.6f, stillToo = false)
+        digits(new, old, (1f - roll) * step, roll * 1.6f - 0.6f, stillToo = true)
+    }
+
+    /** Draws with [paint] faded to [alpha], its shadow included (Android leaves a see-through shadow colour as it is). */
+    private inline fun faded(paint: TextPaint, alpha: Float, draw: (TextPaint) -> Unit) {
+        if (alpha <= 0f) return
+        val a = alpha.coerceAtMost(1f)
+        val full = paint.alpha
+        paint.alpha = (full * a).toInt()
+        if (a < 1f) shadow(paint, a)
+        draw(paint)
+        paint.alpha = full
+        if (a < 1f) shadow(paint, 1f)
+    }
+
+    private fun shadow(paint: TextPaint, alpha: Float) = paint.setShadowLayer(10 * dp, 0f, 1 * dp, (0x55 * alpha).toInt() shl 24)
 
     /** Draws the caption right-aligned at [right] above [bottom]; returns the top of its first line. */
     private fun drawCaption(canvas: Canvas, caption: Caption, right: Float, bottom: Float, max: Float, alpha: Float): Float {
@@ -249,16 +309,13 @@ class SaverView(context: Context) : FrameLayout(context) {
     }
 
     private fun drawRight(canvas: Canvas, s: String, right: Float, baseline: Float, paint: TextPaint, max: Float, alpha: Float) {
-        if (alpha <= 0f) return
         val fitted = TextUtils.ellipsize(s, paint, max, TextUtils.TruncateAt.END).toString()
-        val oldAlpha = paint.alpha
-        paint.alpha = (oldAlpha * alpha).toInt()
-        canvas.drawText(fitted, right - paint.measureText(fitted), baseline, paint)
-        paint.alpha = oldAlpha
+        faded(paint, alpha) { canvas.drawText(fitted, right - it.measureText(fitted), baseline, it) }
     }
 
     companion object {
         const val CROSSFADE_MS = 2_500L
+        private const val ROLL_MS = 800L
         /** Devin wants the clock to take no more than a sixth of the screen: this makes the digits under 90 of its 540 dp. */
         private const val CLOCK_DP = 120f
         private val DATE = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)

@@ -16,21 +16,25 @@ class Photo(val bitmap: Bitmap, val caption: Caption?, val accent: Int)
 private val imageTypes = setOf("jpg", "jpeg", "png", "webp")
 
 /**
- * The images in [dir], shown in a shuffled order that repeats none until all have been shown. Devin drops images into
- * a folder on the desktop; they reach the TV's copy of it by adb push.
+ * The images in [dir], shown in a shuffled order that repeats none until all have been shown. The folder is read again
+ * each time: an image added while the screensaver runs is shown next, and a deleted one is dropped. The desktop's
+ * .dev/tv-photos keeps the folder filled.
  */
 class Photos(private val dir: File, private val random: kotlin.random.Random = kotlin.random.Random.Default) {
-    private var queue = ArrayDeque<File>()
+    private var queue = emptyList<File>()
+    private var known: Set<File>? = null
     private var last: File? = null
 
     fun next(): File? {
-        if (queue.isEmpty()) {
-            val all = dir.listFiles { f -> f.isFile && f.extension.lowercase() in imageTypes }?.toList().orEmpty()
-            if (all.isEmpty()) return null
-            // Don't show the same image twice in a row across reshuffles.
-            queue = ArrayDeque(all.shuffled(random).let { if (it.size > 1 && it.first() == last) it.drop(1) + it.first() else it })
-        }
-        return queue.removeFirst().also { last = it }
+        val all = dir.listFiles { f -> f.isFile && f.extension.lowercase() in imageTypes }?.toSet().orEmpty()
+        val added = known?.let { all - it }.orEmpty()
+        known = all
+        queue = added.shuffled(random) + queue.filter { it in all && it !in added }
+        // Don't show the same image twice in a row across reshuffles.
+        if (queue.isEmpty()) queue = all.shuffled(random).let { if (it.size > 1 && it.first() == last) it.drop(1) + it.first() else it }
+        last = queue.firstOrNull() ?: return null
+        queue = queue.drop(1)
+        return last
     }
 }
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Photos for the TV screensaver (Tailscale inbox and photos/ to the TV)
+
+[Service]
+ExecStart=%h/code/android/tv-screensaver/.dev/tv-photos
+Restart=on-failure
+RestartSec=30
+Nice=15
+
+[Install]
+WantedBy=default.target

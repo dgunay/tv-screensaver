@@ -90,6 +90,14 @@ class ScreenshotTest {
         show(photo("grande-jatte"), animate = false)
     }
 
+    /** The minute turning, and the hour: 9:59 to 10:00 changes every digit. */
+    @Test fun rolling() = shot("7-rolling") {
+        show(photo("labrador"), animate = false); weather = clear; roll = 0.5f
+    }
+    @Test fun rollingHour() = shot("8-rolling-hour") {
+        now = evening.withHour(22).withMinute(0); show(photo("labrador"), animate = false); weather = clear; roll = 0.45f
+    }
+
     /** Nothing pushed to the photos folder yet. */
     @Test fun noPhotos() = shot("6-no-photos") { weather = clear; track = Track("Dreams", "Fleetwood Mac", null) }
 

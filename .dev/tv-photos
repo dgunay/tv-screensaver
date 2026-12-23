@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Keeps the TV screensaver's images the same as photos/ on this desktop.
+
+  tv-photos          run forever (the systemd user service, .dev/tv-photos.service)
+  tv-photos --once   one pass, then exit; fails if the TV couldn't be reached
+
+Every few seconds: images waiting in Tailscale's inbox (sent from the phone's share sheet) move to photos/; other
+files stay in the inbox. Each image is cut to the TV's size in photos/.tv/, without its metadata (so no location),
+and the TV's folder is made to match: new ones copied, deleted ones removed.
+
+Captions come from the photo itself: the nearest town, then the date and time. The town is looked up here, in a list of
+places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos were taken never goes to a service. A
+`name.txt` beside an image (title, then credit) is used instead when there is one.
+"""
+import hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+PHOTOS = Path(os.environ.get("TV_PHOTOS", Path(__file__).resolve().parent.parent / "photos"))
+READY = PHOTOS / ".tv"
+PLACES = Path.home() / ".cache/tv-photos/places.tsv"
+SRGB = Path("/usr/share/ghostscript/iccprofiles/srgb.icc")
+SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
+TV = os.environ.get("TV", "192.168.1.87:5555")
+TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
+TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
+POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
+
+
+def log(*a): print(*a, flush=True)
+
+
+# ---- Tailscale's inbox --------------------------------------------------------------------------------------------
+
+class Tailscaled(http.client.HTTPConnection):
+    def __init__(self): super().__init__("local-tailscaled.sock", timeout=60)
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCKET)
+
+
+def inbox(method, name=""):
+    c = Tailscaled()
+    c.request(method, "/localapi/v0/files/" + quote(name, safe=""))
+    r = c.getresponse()
+    if r.status >= 300: raise OSError(f"tailscale {method}: HTTP {r.status}")
+    return c, r
+
+
+def receive():
+    c, r = inbox("GET")
+    waiting = json.loads(r.read()) or []
+    c.close()
+    for f in waiting:
+        name, size = f["Name"], f["Size"]
+        if Path(name).suffix.lower() not in TYPES or "/" in name or name.startswith("."): continue
+        fd, tmp = tempfile.mkstemp(dir=READY, suffix=".part")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                c, r = inbox("GET", name)
+                shutil.copyfileobj(r, out)
+                c.close()
+                out.flush(); os.fsync(out.fileno())
+            if os.path.getsize(tmp) != size: raise OSError(f"{name}: incomplete")
+            to, n = PHOTOS / name, 1
+            while to.exists():  # never overwrite a different photo that has the same name
+                to = PHOTOS / f"{Path(name).stem} ({n}){Path(name).suffix}"; n += 1
+            os.chmod(tmp, 0o644)
+            os.rename(tmp, to)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        # Saved, so it can leave the inbox.
+        c, r = inbox("DELETE", name); c.close()
+        log("received", to.name)
+
+
+# ---- Cutting to the TV's size -------------------------------------------------------------------------------------
+
+def convert(src, out):
+    """Fills 1920x1080. Portrait and square images are shown whole, over a blurred copy of themselves."""
+    with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
+        # A plain name: ImageMagick gives characters like [ and % in file names a meaning.
+        plain = Path(d) / ("in" + src.suffix.lower()); shutil.copyfile(src, plain)
+        made = Path(d) / "out.jpg"
+        out.with_suffix(".auto").write_text(describe(plain, src.name))
+        run = lambda *a: subprocess.run(["nice", "-n", "15", "magick", *map(str, a)], check=True, capture_output=True, text=True, timeout=120).stdout
+        upright = Path(d) / "upright.miff"
+        w, h = map(int, run(f"{plain}[0]", "-auto-orient", *(["-profile", SRGB] if SRGB.exists() else []), "-resize", "3840x3840>", "-write", upright, "-format", "%w %h", "info:").split())
+        if w / h >= 1.25:
+            run(upright, "-resize", "1920x1080^", "-gravity", "center", "-extent", "1920x1080", "-colorspace", "sRGB", "-strip", "-quality", "88", made)
+        else:
+            run("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "65", ")",
+                "(", upright, "-resize", "1920x1080", ")", "-gravity", "center", "-composite", "-colorspace", "sRGB", "-strip", "-quality", "88", made)
+        os.rename(made, out)
+
+
+# ---- Captions -----------------------------------------------------------------------------------------------------
+
+def download_places():
+    """Every town of 1,000 people or more, as: latitude, longitude, "Town, State" (US) or "Town, Country"."""
+    def get(name):
+        req = urllib.request.Request("https://download.geonames.org/export/dump/" + name, headers={"User-Agent": "tv-photos"})
+        with urllib.request.urlopen(req, timeout=60) as res: return res.read()
+    rows = lambda b: (l.split("\t") for l in b.decode().splitlines() if l and not l.startswith("#"))
+    states = {x[0]: x[1] for x in rows(get("admin1CodesASCII.txt"))}
+    countries = {x[0]: x[4] for x in rows(get("countryInfo.txt"))}
+    towns = zipfile.ZipFile(io.BytesIO(get("cities1000.zip"))).read("cities1000.txt")
+    PLACES.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PLACES.with_suffix(".part")
+    with open(tmp, "w") as out:
+        for x in rows(towns):
+            if x[7] in {"PPLX", "PPLH", "PPLQ", "PPLW"}: continue  # parts of towns, and abandoned ones
+            region = states.get(f"US.{x[10]}") if x[8] == "US" else countries.get(x[8])
+            out.write(f"{x[4]}\t{x[5]}\t{x[1]}{', ' + region if region and region != x[1] else ''}\n")
+    tmp.rename(PLACES)
+    log("downloaded the list of places")
+
+
+def nearest(lat, lon, within_km=40):
+    if not PLACES.exists(): download_places()
+    best, name = within_km / 111.2, None  # in degrees of latitude
+    shrink = math.cos(math.radians(lat))
+    with open(PLACES) as f:
+        for line in f:
+            a, o, n = line.rstrip("\n").split("\t")
+            dy = abs(float(a) - lat)
+            if dy >= best: continue
+            dx = abs(float(o) - lon)
+            d = math.hypot(dy, min(dx, 360 - dx) * shrink)
+            if d < best: best, name = d, n
+    return name
+
+
+def describe(plain, name):
+    """A photo's caption from its own metadata; empty when it has none."""
+    fields = ["DateTimeOriginal", "GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef"]
+    got = subprocess.run(["magick", "identify", "-quiet", "-format", "|".join(f"%[EXIF:{f}]" for f in fields), f"{plain}[0]"],
+                         capture_output=True, text=True, timeout=60).stdout.strip().split("|")
+    taken, lat, ns, lon, ew = got if len(got) == 5 else [""] * 5
+    when = place = None
+    # Samsung names photos by local time, which helps when an app has removed the metadata.
+    m = re.match(r"(20\d{6})_(\d{6})", name)
+    for text, form in ((taken, "%Y:%m:%d %H:%M:%S"), (m and "".join(m.groups()), "%Y%m%d%H%M%S")):
+        try: when = when or datetime.strptime(text or "", form)
+        except ValueError: pass
+    def degrees(s, negative):
+        d, mi, se = (int(a) / int(b) for a, b in (v.strip().split("/") for v in s.split(",")))
+        return (d + mi / 60 + se / 3600) * (-1 if negative else 1)
+    try:
+        at = degrees(lat, ns == "S"), degrees(lon, ew == "W")
+        if at != (0, 0): place = nearest(*at)
+    except (ValueError, ZeroDivisionError): pass  # no position
+    if not when: return place or ""
+    date, clock = f"{when:%A, %B} {when.day}, {when.year}", f"{when.hour % 12 or 12}:{when:%M %p}"
+    return f"{place}\n{date} · {clock}" if place else f"{date}\n{clock}"
+
+
+failed = {}
+
+def prepare():
+    """Brings photos/.tv/ in line with photos/, and returns the names that belong on the TV, or None while a file is
+    still being copied in: acting on half a list would take images off the TV that are about to be replaced."""
+    want = set()
+    for src in sorted(PHOTOS.iterdir()):
+        if not src.is_file() or src.name.startswith(".") or src.suffix.lower() not in TYPES: continue
+        st = src.stat()
+        # The name changes with the content, so a replaced photo reaches the TV as a new one.
+        key = hashlib.sha1(f"{src.name}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:8]
+        stem = re.sub(r"[^A-Za-z0-9_-]", "_", src.stem)[:60] + "-" + key
+        out = READY / f"{stem}.jpg"
+        if not out.exists():
+            if failed.get(src.name) == key: continue
+            if abs(time.time() - max(st.st_mtime, st.st_ctime)) < 3: return None
+            try: convert(src, out)
+            except (subprocess.SubprocessError, ValueError, OSError) as e:
+                failed[src.name] = key
+                log("can't read", src.name, "-", (getattr(e, "stderr", None) or str(e)).strip()[:200])
+                continue
+        want.add(out.name)
+        caption, auto = src.with_suffix(".txt"), READY / f"{stem}.auto"
+        text = caption.read_bytes() if caption.is_file() else auto.read_bytes() if auto.exists() else b""
+        if text.strip():
+            tag = hashlib.sha1(text).hexdigest()[:8]
+            side = READY / f"{stem}.txt"
+            if not side.exists() or hashlib.sha1(side.read_bytes()).hexdigest()[:8] != tag: side.write_bytes(text)
+            want.add(side.name)
+    for old in READY.iterdir():
+        keep = old.with_suffix(".jpg").name if old.suffix == ".auto" else old.name
+        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto"} and keep not in want: old.unlink()
+    return want
+
+
+# ---- The TV -------------------------------------------------------------------------------------------------------
+
+def adb(*a, timeout=60):
+    p = subprocess.run(["adb", *a], capture_output=True, text=True, timeout=timeout)
+    if p.returncode: raise OSError((p.stderr or p.stdout).strip()[:200] or "adb failed")
+    return p.stdout
+
+
+def shell(cmd): return adb("-s", TV, "shell", cmd)
+
+
+def sync(want):
+    adb("connect", TV, timeout=15)
+    here = {n: (READY / n).stat().st_size for n in want}
+    listing = shell(f"mkdir -p {TV_DIR} && cd {TV_DIR} && for f in *; do [ -f \"$f\" ] && stat -c '%s %n' \"$f\"; done; true")
+    there = {n: int(s) for s, n in (l.split(" ", 1) for l in listing.splitlines() if l)}
+    add = sorted((n for n in want if there.get(n) != here[n]), key=lambda n: n.endswith(".jpg"))  # captions first
+    drop = [n for n in there if n not in want]
+    for n in add:
+        # Copied under another name first, so the screensaver never opens half an image.
+        adb("-s", TV, "push", str(READY / n), f"{TV_DIR}/{n}.part")
+        shell(f"mv {shlex.quote(f'{TV_DIR}/{n}.part')} {shlex.quote(f'{TV_DIR}/{n}')}")
+    for n in drop: shell(f"rm -f {shlex.quote(f'{TV_DIR}/{n}')}")
+    if add or drop: log(f"TV: {len(add)} files copied, {len(drop)} removed, {sum(n.endswith('.jpg') for n in want)} images now")
+
+
+def main():
+    once = "--once" in sys.argv
+    os.umask(0o077)  # photos are Devin's own
+    READY.mkdir(parents=True, exist_ok=True)
+    synced, retry_at, complaint = None, 0, None
+    while True:
+        trouble = None
+        try: receive()
+        except (OSError, http.client.HTTPException, ValueError) as e: trouble = f"inbox: {e}"
+        want = prepare()
+        if want is None: time.sleep(3); continue
+        state = {n: (READY / n).stat().st_mtime_ns for n in want}
+        if state != synced and time.time() >= retry_at:
+            try:
+                sync(want); synced = state
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
+                trouble = f"TV: {e}"; retry_at = time.time() + RETRY
+        if trouble and trouble != complaint: log(trouble)
+        complaint = trouble
+        if once: sys.exit(1 if trouble else 0)
+        time.sleep(POLL)
+
+
+if __name__ == "__main__": main()

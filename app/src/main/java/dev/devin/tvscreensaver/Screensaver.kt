@@ -78,7 +78,8 @@ class Screensaver : DreamService() {
             main.post {
                 if (!running) { photo?.bitmap?.recycle(); return@post }
                 if (photo != null) v.show(photo, animate) { it.bitmap.recycle() }
-                main.postDelayed({ nextPhoto(animate = true) }, PHOTO_MS)
+                // An empty folder may be about to fill, and one bad file shouldn't cost a turn: look again soon.
+                main.postDelayed({ nextPhoto(animate = true) }, if (photo != null) PHOTO_MS else RETRY_MS)
             }
         }
     }
@@ -111,5 +112,6 @@ class Screensaver : DreamService() {
     companion object {
         /** How long each image stays. */
         const val PHOTO_MS = 60_000L
+        private const val RETRY_MS = 5_000L
     }
 }
