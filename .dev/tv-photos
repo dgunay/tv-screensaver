@@ -25,8 +25,11 @@ Vertical and square photos are shown whole on the right, and the text always goe
 tells the app where. Two very tall stills share the screen, preferably from the same day or place, or else with similar
 colours. So do two ordinary vertical ones from the same day, smaller, the left one high and the right one low. Two nearly
 identical shots never do.
+
+There's also a small copy of every vertical photo, `strip-*`, bar near-identical ones. The app shows many at once, in strips
+across the screen, every tenth image.
 """
-import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import filecmp, functools, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -249,6 +252,7 @@ def cards(uprights, sizes, work, made, side, step=0):
     return boxes, masks
 
 
+STRIP_W = 355  # a strip's width in the app
 PAIR_W = 920  # the most two full-height photos may add up to
 
 
@@ -265,6 +269,13 @@ def convert_pair(one, two, out):
         os.rename(made, out)
 
 
+def convert_strip(src, out):
+    with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
+        _, upright = load(src, Path(d))
+        magick(upright, "-alpha", "off", "-resize", f"{STRIP_W}x", *FINISH, Path(d) / "out.jpg")
+        os.rename(Path(d) / "out.jpg", out)
+
+
 def day_and_place(caption):
     """The date and the place in a caption from describe(), None for what it lacks."""
     first, _, rest = caption.partition("\n")
@@ -272,6 +283,7 @@ def day_and_place(caption):
     return (first, None) if rest else (None, first or None)
 
 
+@functools.lru_cache(100_000)
 def same_shot(a, b):
     """Whether two photos are nearly the same picture. Bursts score under 0.09, other photos of one scene over 0.13."""
     a, b = bytes.fromhex(a), bytes.fromhex(b)
@@ -451,6 +463,11 @@ def prepare():
         if stem in paired: continue
         out = READY / f"{stem}.jpg"
         if out.exists() or attempt(src.name, stem[-8:], lambda: convert(src, out)): finish(stem, captions[stem])
+    small = []
+    for stem, src in sources.items():
+        if infos[stem]["shape"] > 0.8 or any(same_shot(infos[stem]["tiny"], infos[o]["tiny"]) for o in small): continue
+        out = READY / f"strip-{stem[-8:]}.jpg"
+        if out.exists() or attempt(out.stem, out.stem, lambda: convert_strip(src, out)): small.append(stem); want.add(out.name)
     for old in READY.iterdir():
         kept = old.stem in sources if old.suffix == ".info" else old.name in want
         if old.is_file() and old.suffix in {".jpg", ".txt", ".auto", ".mp4", ".side", ".info"} and not kept: old.unlink()
@@ -480,7 +497,7 @@ def sync(want):
         adb("-s", TV, "push", str(READY / n), f"{TV_DIR}/{n}.part")
         shell(f"mv {shlex.quote(f'{TV_DIR}/{n}.part')} {shlex.quote(f'{TV_DIR}/{n}')}")
     for n in drop: shell(f"rm -f {shlex.quote(f'{TV_DIR}/{n}')}")
-    if add or drop: log(f"TV: {len(add)} files copied, {len(drop)} removed, {sum(n.endswith('.jpg') for n in want)} images now")
+    if add or drop: log(f"TV: {len(add)} files copied, {len(drop)} removed, {sum(n.endswith('.jpg') and not n.startswith('strip-') for n in want)} images now")
 
 
 def main():

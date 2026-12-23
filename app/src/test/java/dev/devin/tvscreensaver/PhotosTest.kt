@@ -38,6 +38,17 @@ class PhotosTest {
         assertNull(photos.next())
     }
 
+    @Test fun stripsTakeEveryTenthTurn() {
+        repeat(5) { add("$it.jpg") }
+        repeat(3) { add("strip-$it.jpg") }
+        val photos = Photos(tmp.root)
+        assertTrue(List(20) { photos.next()!!.name }.none { it.startsWith("strip-") })
+        val turns = List(60) { photos.strips()?.size }
+        val first = turns.indexOfFirst { it != null }
+        assertTrue(first in 1..9)
+        assertEquals(List(60) { if (it % 10 == first) 3 else null }, turns)
+    }
+
     @Test fun readsWhereTheTextGoes() {
         assertEquals(Placement(true, false, false, Beside(0.5f, 0.25f)), readBeside("left 960 480"))
         assertEquals(Placement(true, true, true, Beside(0.5f, 0.25f)), readBeside("right 960 480\n"))

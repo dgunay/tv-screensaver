@@ -164,4 +164,23 @@ class ScreenshotTest {
     companion object {
         const val TV = "w960dp-h540dp-land-television-xhdpi"
     }
+
+    /** Vertical pieces of the sample paintings, as the desktop's `strip-*` copies would be. */
+    private fun stripFiles(count: Int): List<File> {
+        val dir = tmp.newFolder("strips")
+        val names = listOf("catskills", "york-harbor", "labrador", "fuji", "grande-jatte")
+        return List(count) { i ->
+            val b = photo(names[i % names.size]).bitmap
+            val ph = if (i % 3 == 0) 780 else 473
+            val piece = Bitmap.createBitmap(b, (i * 211) % (b.width - 355), (i * 97) % (b.height - ph).coerceAtLeast(1), 355, ph)
+            File(dir, "strip-$i.jpg").also { f -> f.outputStream().use { piece.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+        }
+    }
+
+    @Test fun strips() {
+        val files = stripFiles(45)
+        shot("10-strips") { weather = rain; track = dreams; show(loadStrips(files, w, h, hardware = false)!!, animate = false) }
+        shot("10-strips-fading") { weather = rain; show(loadStrips(files, w, h, hardware = false)!!, animate = false); showMidFade(photo("fuji"), 0.5f) }
+        assertEquals(null, loadStrips(files.take(10), w, h, hardware = false))
+    }
 }

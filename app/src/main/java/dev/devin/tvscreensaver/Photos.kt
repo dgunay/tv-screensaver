@@ -13,9 +13,12 @@ data class Caption(val title: String, val credit: String?, val other: String? = 
 
 /**
  * A decoded image, ready to draw: about screen size, with its caption, an accent colour for the clock and where the
- * clock goes. [clip] is a motion photo's video, which the desktop puts beside the image as `name.mp4`.
+ * clock goes. [clip] is a motion photo's video, which the desktop puts beside the image as `name.mp4`. With [strips], the
+ * bitmap is only what's behind them.
  */
-class Photo(val bitmap: Bitmap, val caption: Caption?, val accent: Int, val placement: Placement = Placement(), val clip: File? = null)
+class Photo(val bitmap: Bitmap, val caption: Caption?, val accent: Int, val placement: Placement = Placement(), val clip: File? = null, val strips: Strips? = null) {
+    fun recycle() { bitmap.recycle(); strips?.recycle() }
+}
 
 private val imageTypes = setOf("jpg", "jpeg", "png", "webp")
 
@@ -28,9 +31,19 @@ class Photos(private val dir: File, private val random: kotlin.random.Random = k
     private var queue = emptyList<File>()
     private var known: Set<File>? = null
     private var last: File? = null
+    /** Starts anywhere, or short sessions would never get to the tenth; but the first image is never strips. */
+    private var turn = random.nextInt(STRIPS_EVERY - 1)
+
+    private fun images() = dir.listFiles { f -> f.isFile && f.extension.lowercase() in imageTypes }.orEmpty()
+
+    /** On every tenth call, the desktop's small copies of vertical photos, `strip-*`, in random order. */
+    fun strips(): List<File>? {
+        if (++turn % STRIPS_EVERY != 0) return null
+        return images().filter { it.name.startsWith("strip-") }.shuffled(random)
+    }
 
     fun next(): File? {
-        val all = dir.listFiles { f -> f.isFile && f.extension.lowercase() in imageTypes }?.toSet().orEmpty()
+        val all = images().filterNot { it.name.startsWith("strip-") }.toSet()
         val added = known?.let { all - it }.orEmpty()
         known = all
         queue = added.shuffled(random) + queue.filter { it in all && it !in added }
@@ -39,6 +52,10 @@ class Photos(private val dir: File, private val random: kotlin.random.Random = k
         last = queue.firstOrNull() ?: return null
         queue = queue.drop(1)
         return last
+    }
+
+    companion object {
+        const val STRIPS_EVERY = 10
     }
 }
 

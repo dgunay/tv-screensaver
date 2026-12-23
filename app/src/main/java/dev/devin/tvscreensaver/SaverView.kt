@@ -116,6 +116,21 @@ class SaverView(context: Context) : FrameLayout(context) {
     }
 
     private val clip = ClipPlayer(this)
+    /** Photos in strips, while they're on screen or fading. */
+    private var strips: StripsView? = null
+
+    private fun addStrips(photo: Photo) {
+        removeStrips()
+        if (photo.strips != null) strips = StripsView(context, photo).also { addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+        fadeStrips()
+    }
+
+    private fun removeStrips() { strips?.let { removeView(it) }; strips = null }
+
+    private fun fadeStrips() {
+        val v = strips ?: return
+        v.alpha = if (incoming == null) 1f else if (v.photo === incoming) fade else 1f - fade
+    }
     private var current: Photo? = null
     /** How many steps the text has wandered. Starts somewhere new each time. */
     private var wandered = now.toEpochSecond() / 60
@@ -125,7 +140,7 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     /** How far the crossfade from the current image to the incoming one has gone, 0 to 1. Settable for renders. */
     var fade = 0f
-        set(value) { field = value; redraw() }
+        set(value) { field = value; fadeStrips(); redraw() }
 
     /**
      * Shows [photo], crossfading from the one on screen. When the fade ends, the old one is handed to [done] so the
@@ -137,12 +152,14 @@ class SaverView(context: Context) : FrameLayout(context) {
         if (current == null || !animate) {
             current?.let(done)
             current = photo
+            addStrips(photo)
             redraw()
             return
         }
         incoming = photo
         onFaded = done
         fade = 0f
+        if (photo.strips != null) addStrips(photo)
         // A motion photo comes in as its clip, which ends on the still: showing the still first would give it away.
         val file = photo.clip ?: return startFade(CROSSFADE_MS)
         clip.play(
@@ -162,7 +179,7 @@ class SaverView(context: Context) : FrameLayout(context) {
             val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             duration = if (clipLeads && scale > 0f) (ms / scale).toLong() else ms
             interpolator = if (clipLeads) AccelerateDecelerateInterpolator() else DecelerateInterpolator(1.2f)
-            addUpdateListener { fade = it.animatedValue as Float; if (clipLeads) clip.alpha = fade }
+            addUpdateListener { fade = it.animatedValue as Float; if (clipLeads) clip.alpha = if (strips != null) 1f else fade }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: android.animation.Animator) = finishFade()
             })
@@ -175,6 +192,9 @@ class SaverView(context: Context) : FrameLayout(context) {
         current = from; incoming = to; fade = progress
     }
 
+    /** For renders: put [to] partway in over what's on screen. */
+    fun showMidFade(to: Photo, progress: Float) { incoming = to; fade = progress }
+
     private fun finishFade() {
         animator?.let { animator = null; it.removeAllListeners(); it.cancel() }
         val next = incoming ?: return
@@ -182,6 +202,7 @@ class SaverView(context: Context) : FrameLayout(context) {
         current = next
         incoming = null
         wandered++
+        if (strips?.photo === old) removeStrips()
         fade = 0f
         if (old != null) onFaded?.invoke(old)
         onFaded = null
@@ -192,6 +213,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     /** Everything still held, for the caller to recycle when the dream ends. */
     fun release(): List<Photo> {
         clip.stop()
+        removeStrips()
         clipLeads = false
         animator?.let { animator = null; it.removeAllListeners(); it.cancel() }
         return listOfNotNull(current, incoming).also { current = null; incoming = null; redraw() }
@@ -244,7 +266,8 @@ class SaverView(context: Context) : FrameLayout(context) {
         val from = current
         val to = incoming
         if (from == null) canvas.drawRect(0f, 0f, w, h, emptyPaint) else drawPhoto(canvas, from, 255)
-        if (to != null && !clipLeads) drawPhoto(canvas, to, (fade * 255).toInt())
+        // Strips fade themselves, over whatever is drawn here.
+        if (to != null && !clipLeads && to.strips == null) drawPhoto(canvas, to, if (from?.strips != null && fade > 0f) 255 else (fade * 255).toInt())
     }
 
     private fun drawOverlay(canvas: Canvas) {

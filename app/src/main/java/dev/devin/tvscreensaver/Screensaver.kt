@@ -56,7 +56,7 @@ class Screensaver : DreamService() {
         nowPlaying = null
         work?.shutdownNow()
         work = null
-        view?.release()?.forEach { it.bitmap.recycle() }
+        view?.release()?.forEach { it.recycle() }
         super.onDreamingStopped()
     }
 
@@ -74,10 +74,11 @@ class Screensaver : DreamService() {
         val w = resources.displayMetrics.widthPixels
         val h = resources.displayMetrics.heightPixels
         exec.execute {
-            val photo = photos?.next()?.let { runCatching { loadPhoto(it, w, h) }.getOrNull() }
+            val photo = photos?.strips()?.let { runCatching { loadStrips(it, w, h) }.getOrNull() }
+                ?: photos?.next()?.let { runCatching { loadPhoto(it, w, h) }.getOrNull() }
             main.post {
-                if (!running) { photo?.bitmap?.recycle(); return@post }
-                if (photo != null) v.show(photo, animate) { it.bitmap.recycle() }
+                if (!running) { photo?.recycle(); return@post }
+                if (photo != null) v.show(photo, animate) { it.recycle() }
                 // An empty folder may be about to fill, and one bad file shouldn't cost a turn: look again soon.
                 main.postDelayed({ nextPhoto(animate = true) }, if (photo != null) PHOTO_MS else RETRY_MS)
             }
