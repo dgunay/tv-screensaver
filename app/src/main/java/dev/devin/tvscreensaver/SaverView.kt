@@ -2,6 +2,7 @@ package dev.devin.tvscreensaver
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -284,16 +285,18 @@ class SaverView(context: Context) : FrameLayout(context) {
         val art = 92 * dp
         val artLeft = right - art
         val cy = bottom - art / 2
-        val shape = cookie(artLeft + art / 2, cy, art / 2)
+        val corner = 14 * dp
         val bitmap = track.art
         if (bitmap != null) {
-            canvas.save()
-            canvas.clipPath(shape)
-            canvas.drawBitmap(bitmap, null, android.graphics.RectF(artLeft, cy - art / 2, right, cy + art / 2), artPaint)
-            canvas.restore()
+            // Filled with the cover rather than clipped to the shape, which would leave jagged corners.
+            matrix.setScale(art / bitmap.width, art / bitmap.height)
+            matrix.postTranslate(artLeft, cy - art / 2)
+            artPaint.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(matrix) }
+            canvas.drawRoundRect(artLeft, cy - art / 2, right, cy + art / 2, corner, corner, artPaint)
+            artPaint.shader = null
         } else {
             accentPaint.color = ColorUtils.setAlphaComponent(accent, 0x66)
-            canvas.drawPath(shape, accentPaint)
+            canvas.drawRoundRect(artLeft, cy - art / 2, right, cy + art / 2, corner, corner, accentPaint)
         }
 
         // Title and artist to the left of the art, centred on it, with small bars in the accent colour.

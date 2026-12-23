@@ -4,27 +4,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
-
-/**
- * A Material 3 Expressive "cookie": a circle with [lobes] soft scallops, centred on ([cx], [cy]) and [radius] to the
- * tips of the scallops.
- */
-fun cookie(cx: Float, cy: Float, radius: Float, lobes: Int = 9, depth: Float = 0.06f, turn: Float = 0f): Path {
-    val path = Path()
-    val steps = lobes * 24
-    for (i in 0..steps) {
-        val a = 2 * PI * i / steps
-        val r = radius * (1 - depth + depth * cos(lobes * a + turn)).toFloat()
-        val x = cx + r * cos(a).toFloat()
-        val y = cy + r * sin(a).toFloat()
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    path.close()
-    return path
-}
 
 /**
  * Draws a weather glyph [size] pixels across, centred on ([cx], [cy]): sun or moon, cloud, rain, snow, fog, storm.
