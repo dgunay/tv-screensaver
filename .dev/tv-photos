@@ -27,7 +27,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
-RECIPE = 2  # raise it when images or clips are made differently, and all are made again
+RECIPE = 3  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
 
@@ -110,10 +110,10 @@ def motion(src, w, h, still, work, out):
     raw.write_bytes(src.read_bytes()[starts[-1]:])
     # The clip covers the same part of the screen as the photo: all of it, or the middle of the blurred backing.
     pw = 1920 if w / h >= 1.25 else round(1080 * w / h / 2) * 2
-    # The first frame holds for 1.4 s while the TV fades it in (SaverView's CLIP_FADE_MS).
-    fit = f"[1:v]fps=30,tpad=start_duration=1.4:start_mode=clone,scale={pw}:1080:force_original_aspect_ratio=increase,crop={pw}:1080,setsar=1[v];[0:v][v]overlay=(W-w)/2:0:shortest=1,fps=30,format=yuv420p"
+    # The first frame holds for 0.7 s, so the clip starts moving halfway through the TV's fade (SaverView's CLIP_FADE_MS).
+    fit = f"[1:v]fps=30,tpad=start_duration=0.7:start_mode=clone,scale={pw}:1080:force_original_aspect_ratio=increase,crop={pw}:1080,setsar=1[v];[0:v][v]overlay=(W-w)/2:0:shortest=1,fps=30,format=yuv420p"
     subprocess.run(["nice", "-n", "15", "ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30", "-i", still, "-i", raw, "-filter_complex", fit,
-                    "-t", "7.4", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-map_metadata", "-1", "-movflags", "+faststart", made],
+                    "-t", "6.7", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-map_metadata", "-1", "-movflags", "+faststart", made],
                    check=True, capture_output=True, text=True, timeout=180)
     os.rename(made, out)
 

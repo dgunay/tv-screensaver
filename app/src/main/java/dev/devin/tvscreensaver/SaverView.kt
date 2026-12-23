@@ -474,7 +474,7 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     companion object {
         const val CROSSFADE_MS = 2_500L
-        /** The desktop holds a clip's first frame for 1.4 s (.dev/tv-photos), so it starts moving as this fade ends. */
+        /** The desktop holds a clip's first frame for 0.7 s (.dev/tv-photos), so it starts moving halfway through this fade. */
         private const val CLIP_FADE_MS = 1_500L
         private const val ROLL_MS = 800L
         private const val SWAP_MS = 1_000L
