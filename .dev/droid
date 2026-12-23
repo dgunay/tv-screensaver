@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
 image=tv-screensaver-android-build
 adb=${ADB:-adb}
 # The TV's address: TV in the environment, or tv.address in local.properties.
-tv=${TV:-$(sed -n 's/^ *tv\.address *= *//p' "$repo/local.properties" 2>/dev/null | tr -d ' \r' | tail -1)}
+tv=${TV:-$(sed -n 's/^ *tv\.address *= *//p' "$repo/local.properties" 2>/dev/null | tr -d ' \r' | tail -1 || true)}
 podman image exists $image || podman build -t $image -f "$here/Containerfile" "$here"
 # Leave two cores to the desktop and run at low priority, so builds never make the UI stutter.
 cpus=$(( $(nproc) > 3 ? $(nproc) - 2 : 1 ))
