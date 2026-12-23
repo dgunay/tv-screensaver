@@ -22,7 +22,8 @@ photos/.unpacked/. Those downloads still have the places that sharing from the p
 photo's clip as a separate video of the same name.
 
 Vertical and square photos are shown whole on the right, and the text always goes in the same place on the left: `name.side`
-tells the app where. Two very tall stills with similar colours share the screen.
+tells the app where. Two very tall stills share the screen, preferably from the same day or place, or else with similar
+colours.
 """
 import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
@@ -250,14 +251,27 @@ def convert_pair(one, two, out):
         os.rename(made, out)
 
 
+def day_and_place(caption):
+    """The date and the place in a caption from describe(), None for what it lacks."""
+    first, _, rest = caption.partition("\n")
+    if " · " in rest: return rest.split(" · ")[0], first
+    return (first, None) if rest else (None, first or None)
+
+
 def pairs(infos):
-    """Very tall stills two by two, closest colours first. Those without a good match stay on their own."""
+    """Very tall stills two by two: first those from the same day, then from the same place, then any, and the closest
+    colours first within each. Colours must be alike unless it's the same day. Those without a match stay on their own."""
     tall = sorted(n for n, i in infos.items() if i["shape"] <= 0.5 and not i["moves"])
-    options = sorted((math.dist(infos[a]["colour"], infos[b]["colour"]), a, b) for k, a in enumerate(tall) for b in tall[k + 1:]
-                     if CARD_H * (infos[a]["shape"] + infos[b]["shape"]) <= 920)
+    options = []
+    for k, a in enumerate(tall):
+        for b in tall[k + 1:]:
+            if CARD_H * (infos[a]["shape"] + infos[b]["shape"]) > 920: continue
+            day, place = (x is not None and x == y for x, y in zip(*(day_and_place(infos[n]["caption"]) for n in (a, b))))
+            far = math.dist(infos[a]["colour"], infos[b]["colour"])
+            if day or far <= 0.4: options.append((0 if day else 1 if place else 2, far, a, b))
     taken, found = set(), []
-    for far, a, b in options:
-        if far <= 0.4 and not {a, b} & taken: found.append((a, b)); taken |= {a, b}
+    for _, _, a, b in sorted(options):
+        if not {a, b} & taken: found.append((a, b)); taken |= {a, b}
     return found
 
 
