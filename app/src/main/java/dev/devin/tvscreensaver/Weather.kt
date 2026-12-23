@@ -20,7 +20,7 @@ data class Weather(
     val day: Boolean,
     val high: Int?,
     val low: Int?,
-    /** "Rain until 5 PM", "Rain likely around 3 PM", or null when the next hours look dry. */
+    /** "Rain until 5 PM", "Storms likely around 3 PM", or null when the next hours look dry. */
     val rain: String?,
     /** The same in Celsius, when the rest is in Fahrenheit. */
     val celsius: Celsius? = null,
@@ -85,17 +85,27 @@ fun parseWeather(json: String, now: ZonedDateTime, is24h: Boolean = false): Weat
 
 data class Hour(val at: LocalDateTime, val chance: Int, val code: Int)
 
-/** Raining now: until when. Otherwise the first likely-wet hour in the next 8, if any. */
+/**
+ * Storming or raining now: until when. Otherwise the first likely-wet hour in the next 8, if any. A storm on its way is
+ * told before rain, even while it's raining.
+ */
 fun rainNote(hours: List<Hour>, code: Int, now: ZonedDateTime, is24h: Boolean = false): String? {
     val here = now.toLocalDateTime()
     val ahead = hours.filter { it.at.isAfter(here.minusHours(1)) && it.at.isBefore(here.plusHours(8)) }
     fun wet(h: Hour) = h.chance >= 50 || (rainy(h.code) && h.chance >= 30)
     fun clock(t: LocalDateTime) = DateTimeFormatter.ofPattern(if (is24h) "H:mm" else "h a", Locale.US).format(t)
+    fun stormy(h: Hour) = sky(h.code) == Sky.Storm && h.chance >= 30
+    val later = ahead.filter { it.at.isAfter(here) }
+    if (sky(code) == Sky.Storm) {
+        val over = later.firstOrNull { !stormy(it) } ?: return "Storms for a while"
+        return "Storms until ${clock(over.at)}"
+    }
+    later.firstOrNull(::stormy)?.let { return "Storms likely around ${clock(it.at)}" }
     if (rainy(code)) {
-        val dry = ahead.firstOrNull { it.at.isAfter(here) && !wet(it) } ?: return "Rain for a while"
+        val dry = later.firstOrNull { !wet(it) } ?: return "Rain for a while"
         return "Rain until ${clock(dry.at)}"
     }
-    val first = ahead.firstOrNull { it.at.isAfter(here) && wet(it) } ?: return null
+    val first = later.firstOrNull(::wet) ?: return null
     return "Rain likely around ${clock(first.at)}"
 }
 

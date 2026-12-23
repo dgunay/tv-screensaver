@@ -128,7 +128,7 @@ class ScreenshotTest {
         Weather(57, 45, true, 64, 52, null, Celsius(14, 18, 11)),
         Weather(62, 3, true, 65, 53, "Rain likely around 3 PM", Celsius(17, 18, 12)),
         Weather(56, 63, true, 59, 50, "Rain until 5 PM", Celsius(13, 15, 10)),
-        Weather(55, 95, false, 60, 49, "Rain for a while", Celsius(13, 16, 9)),
+        Weather(55, 95, false, 60, 49, "Storms until 11 PM", Celsius(13, 16, 9)),
         Weather(28, 73, true, 31, 9, null, Celsius(-2, -1, -13)),
         Weather(101, 0, true, 104, 75, null, Celsius(38, 40, 24)),
     ).forEachIndexed { i, wx -> shot("11-weather-$i") { show(photo("catskills"), animate = false); weather = wx } }
