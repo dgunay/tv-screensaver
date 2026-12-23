@@ -1,6 +1,6 @@
 # Android TV Screensaver
 
-![Demo: a track change, the clock changing minute, a motion photo, then vertical photos](docs/demo.webp)
+![Demo: a track change, the clock changing minute, two motion photos, a pair of vertical photos, then strips of them drifting](docs/demo.webp)
 
 This is a screensaver for Android TV that is made to be incredibly specific to
 what I want.  
