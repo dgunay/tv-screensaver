@@ -8,7 +8,8 @@ import androidx.palette.graphics.Palette
 import java.io.File
 
 /** An image's caption, from a sidecar file next to it: `name.txt`, title on line 1, credit on line 2. */
-data class Caption(val title: String, val credit: String?)
+/** With two photos on screen, [title] is about the left one and [other] about the right one. */
+data class Caption(val title: String, val credit: String?, val other: String? = null)
 
 /**
  * A decoded image, ready to draw: about screen size, with its caption, an accent colour for the clock and where the
@@ -68,7 +69,7 @@ fun readCaption(image: File): Caption? {
     val side = File(image.parentFile, image.nameWithoutExtension + ".txt")
     if (!side.isFile) return null
     val lines = side.readLines().map { it.trim() }.filter { it.isNotEmpty() }
-    return lines.firstOrNull()?.let { Caption(it, lines.getOrNull(1)) }
+    return lines.firstOrNull()?.let { Caption(it.substringBefore('\t'), lines.getOrNull(1), it.substringAfter('\t', "").ifEmpty { null }) }
 }
 
 /**

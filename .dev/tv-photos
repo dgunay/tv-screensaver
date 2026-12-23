@@ -30,7 +30,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
-RECIPE = 8  # raise it when images or clips are made differently, and all are made again
+RECIPE = 9  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
 
@@ -207,10 +207,13 @@ def motion(src, box, mask, still, work, out):
     # The clip covers the same part of the screen as the photo, in the same shape.
     x, y, pw, ph = box
     # The first frame holds for 0.7 s, so the clip starts moving halfway through the TV's fade (SaverView's CLIP_FADE_MS).
+    # A short one would be over before it's really seen, so it starts near the fade's end and plays at half speed.
+    length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", raw], check=True, capture_output=True, text=True, timeout=30).stdout)
+    hold, slower = (1.2, 2) if length < 1.5 else (0.7, 1)
     # Both in the video's usual colour range: a TV shows JPEG's fuller one too dark, and the backdrop would dim meanwhile.
     video = "out_range=tv:out_color_matrix=bt709"
     shape = "[2:v]format=gray[m];[c][m]alphamerge[v];" if mask else "[c]null[v];"
-    fit = f"[1:v]fps=30,tpad=start_duration=0.7:start_mode=clone,scale={pw}:{ph}:force_original_aspect_ratio=increase:{video},crop={pw}:{ph},setsar=1[c];{shape}[0:v]scale={video},format=yuv420p[s];[s][v]overlay={x}:{y}:shortest=1,fps=30,format=yuv420p"
+    fit = f"[1:v]setpts={slower}*PTS,fps=30,tpad=start_duration={hold}:start_mode=clone,scale={pw}:{ph}:force_original_aspect_ratio=increase:{video},crop={pw}:{ph},setsar=1[c];{shape}[0:v]scale={video},format=yuv420p[s];[s][v]overlay={x}:{y}:shortest=1,fps=30,format=yuv420p"
     subprocess.run(["nice", "-n", "15", "ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30", "-i", still, "-i", raw, *(["-i", mask] if mask else []), "-filter_complex", fit,
                     "-t", "6.7", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-map_metadata", "-1", "-movflags", "+faststart", made],
                    check=True, capture_output=True, text=True, timeout=180)
@@ -278,6 +281,16 @@ def describe(plain, name):
     return f"{place}\n{date} · {clock}" if place else f"{date}\n{clock}"
 
 
+def pair_caption(left, right):
+    """Two photos' places, or else dates, with a tab between, which the app shows side by side; once if they're the same.
+    Nothing if only one has any: it would seem to be about both."""
+    left, right = (c.strip().split("\n")[0] for c in (left, right))
+    if not left or not right: return ""
+    if left == right: return left
+    # Without the weekday, so that two dates fit.
+    return "\t".join(re.sub(r"^[A-Z][a-z]+day, (?=[A-Z][a-z]+ \d)", "", c) for c in (left, right))
+
+
 failed = {}
 
 def prepare():
@@ -316,8 +329,7 @@ def prepare():
         stem = f"pair-{a[-8:]}-{b[-8:]}"
         out = READY / f"{stem}.jpg"
         if out.exists() or attempt(stem, stem, lambda: convert_pair(sources[a], sources[b], out)):
-            # Each photo's place, or else its date, once if they're the same.
-            finish(stem, "\n".join(dict.fromkeys(captions[x].strip().split("\n")[0] for x in (a, b) if captions[x].strip())))
+            finish(stem, pair_caption(captions[a], captions[b]))
             paired |= {a, b}
     for stem, src in sources.items():
         if stem in paired: continue

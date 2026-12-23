@@ -43,4 +43,11 @@ class PhotosTest {
         assertEquals(Placement(true, true, true, Beside(0.5f, 0.25f)), readBeside("right 960 480\n"))
         assertEquals(null, readBeside("right")); assertEquals(null, readBeside("left x 480"))
     }
+
+    @Test fun readsCaptions() {
+        fun read(text: String) = readCaption(File(tmp.root, "x.jpg").also { File(tmp.root, "x.txt").writeText(text) })
+        assertEquals(Caption("Kyoto, Japan", "Saturday"), read("Kyoto, Japan\nSaturday\n"))
+        assertEquals(Caption("Kyoto, Japan", null, "May 22, 2025"), read("Kyoto, Japan\tMay 22, 2025"))
+        assertEquals(null, read(""))
+    }
 }

@@ -414,7 +414,21 @@ class SaverView(context: Context) : FrameLayout(context) {
             drawLine(canvas, it, edge, toRight, baseline, creditPaint, max, alpha)
             baseline -= 25 * dp
         }
-        drawLine(canvas, caption.title, edge, toRight, baseline, captionPaint, max, alpha)
+        if (caption.other == null) drawLine(canvas, caption.title, edge, toRight, baseline, captionPaint, max, alpha)
+        else {
+            // Side by side in the photos' order, a line between them like the temperatures'.
+            val gap = 28 * dp
+            val each = (max - gap) / 2
+            val first = minOf(captionPaint.measureText(caption.title), each)
+            val left = if (toRight) edge - first - gap - minOf(captionPaint.measureText(caption.other), each) else edge
+            drawLine(canvas, caption.title, left, false, baseline, captionPaint, each, alpha)
+            drawLine(canvas, caption.other, left + first + gap, false, baseline, captionPaint, each, alpha)
+            val x = left + first + gap / 2
+            val full = dividerPaint.alpha
+            dividerPaint.alpha = (full * alpha).toInt()
+            canvas.drawRect(x - 0.75f * dp, baseline - 14 * dp, x + 0.75f * dp, baseline + 3 * dp, dividerPaint)
+            dividerPaint.alpha = full
+        }
         return baseline - captionPaint.textSize * 0.75f
     }
 
@@ -507,7 +521,7 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     companion object {
         const val CROSSFADE_MS = 2_500L
-        /** The desktop holds a clip's first frame for 0.7 s (.dev/tv-photos), so it starts moving halfway through this fade. */
+        /** The desktop holds a clip's first frame for 0.7 s (.dev/tv-photos), so it starts moving halfway through this fade; a short one's longer. */
         private const val CLIP_FADE_MS = 1_500L
         private const val ROLL_MS = 800L
         private const val SWAP_MS = 1_000L
