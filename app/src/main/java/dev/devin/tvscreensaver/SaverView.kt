@@ -308,8 +308,14 @@ class SaverView(context: Context) : FrameLayout(context) {
         canvas.drawBitmap(b, matrix, bitmapPaint)
     }
 
+    /** Today's high and low, as "61/46". */
+    private fun highLow(wx: Weather) = if (wx.high != null && wx.low != null) "${wx.high}/${wx.low}" else null
+
+    /** From the clock's baseline to the weather's last one. */
+    private fun weatherHeight() = weather?.let { if (highLow(it) != null) 70 * dp else 46 * dp } ?: 0f
+
     /** From the top of the date to the last line's baseline. */
-    private fun clockHeight() = (if (weather == null) 0f else 46 * dp) + clockPaint.textSize * 0.72f + 26 * dp + datePaint.textSize * 0.72f
+    private fun clockHeight() = weatherHeight() + clockPaint.textSize * 0.72f + 26 * dp + datePaint.textSize * 0.72f
 
     /** Date, clock and weather, stacked up from [bottom], against the left or right [edge]. Returns the width it took. */
     private fun drawClock(canvas: Canvas, edge: Float, toRight: Boolean, bottom: Float, accent: Int): Float {
@@ -318,7 +324,7 @@ class SaverView(context: Context) : FrameLayout(context) {
         val time = format.format(now)
         clockPaint.color = accent
         // Without weather the clock takes the bottom line itself.
-        val clockBaseline = if (weather == null) bottom else bottom - 46 * dp
+        val clockBaseline = bottom - weatherHeight()
         val timeWidth = clockPaint.measureText(time)
         val timeLeft = start(timeWidth) - if (toRight) 0f else 1 * dp
         if (roll == 1f) canvas.drawText(time, timeLeft, clockBaseline, clockPaint)
@@ -338,9 +344,11 @@ class SaverView(context: Context) : FrameLayout(context) {
         val noteAt = tempAt + tempPaint.measureText(temp) + 16 * dp
         val weatherWidth = noteAt + notePaint.measureText(note)
         val left = start(weatherWidth)
-        drawSky(canvas, sky, wx.day, left + icon / 2, bottom - 9 * dp, icon, Color.WHITE, 0xFFFFC94D.toInt())
-        canvas.drawText(temp, left + tempAt, bottom, tempPaint)
-        canvas.drawText(note, left + noteAt, bottom, notePaint)
+        val line = clockBaseline + 46 * dp
+        drawSky(canvas, sky, wx.day, left + icon / 2, line - 9 * dp, icon, Color.WHITE, 0xFFFFC94D.toInt())
+        canvas.drawText(temp, left + tempAt, line, tempPaint)
+        highLow(wx)?.let { canvas.drawText(it, left + tempAt, bottom, artistPaint) }
+        canvas.drawText(note, left + noteAt, line, notePaint)
         return maxOf(timeWidth, dateWidth, weatherWidth)
     }
 

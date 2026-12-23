@@ -18,6 +18,8 @@ data class Weather(
     /** WMO weather code, as Open-Meteo gives it. */
     val code: Int,
     val day: Boolean,
+    val high: Int?,
+    val low: Int?,
     /** "Rain until 5 PM", "Rain likely around 3 PM", or null when the next hours look dry. */
     val rain: String?,
 )
@@ -48,7 +50,7 @@ fun rough(degrees: Double) = (degrees * 10).roundToInt() / 10.0
 fun weatherUrl(lat: Double, lon: Double, fahrenheit: Boolean) =
     "https://api.open-meteo.com/v1/forecast?latitude=${rough(lat)}&longitude=${rough(lon)}" +
         "&current=temperature_2m,weather_code,is_day&hourly=precipitation_probability,weather_code" +
-        "&forecast_days=2&timezone=auto" +
+        "&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto" +
         if (fahrenheit) "&temperature_unit=fahrenheit" else ""
 
 /** Reads Open-Meteo's answer; times in it are local to the place, as [now] is. */
@@ -63,9 +65,11 @@ fun parseWeather(json: String, now: ZonedDateTime, is24h: Boolean = false): Weat
         val codes = hourly.getJSONArray("weather_code")
         for (i in 0 until times.length()) add(Hour(LocalDateTime.parse(times.getString(i)), chance.optInt(i, 0), codes.optInt(i, 0)))
     }
+    val daily = root.optJSONObject("daily")
+    fun today(key: String) = daily?.optJSONArray(key)?.optDouble(0)?.takeIf { !it.isNaN() }?.roundToInt()
     return Weather(
         current.getDouble("temperature_2m").roundToInt(), code, current.optInt("is_day", 1) == 1,
-        rainNote(hours, code, now, is24h),
+        today("temperature_2m_max"), today("temperature_2m_min"), rainNote(hours, code, now, is24h),
     )
 }
 
