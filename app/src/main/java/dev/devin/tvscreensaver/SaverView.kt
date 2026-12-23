@@ -258,16 +258,22 @@ class SaverView(context: Context) : FrameLayout(context) {
             if (strength > 0f) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         }
         val playing = if (track != null && (leaving != null || swap == 1f)) 1f else if (track != null) swap else if (leaving != null) 1f - swap else 0f
-        fun bottomShade(p: Placement, photo: Photo?) = if (p.beside != null) 0f else if (!p.clockTop) 1f else if (photo?.caption != null) 1f else playing
-        shade(scrimPaint, bottomShade(here, from), bottomShade(next, to ?: from))
-        shade(topScrimPaint, if (here.clockTop && here.beside == null) 0.8f else 0f, if (next.clockTop && next.beside == null) 0.8f else 0f)
+        /** How much an edge has to be darkened for the text there, if any. */
+        fun need(top: Boolean, p: Placement, photo: Photo?) = when {
+            p.beside != null -> 0f
+            p.clockTop == top || (p.infoTop == top && photo?.caption != null) -> 1f
+            p.infoTop == top -> playing
+            else -> 0f
+        }
+        shade(scrimPaint, need(false, here, from), need(false, next, to ?: from))
+        shade(topScrimPaint, 0.8f * need(true, here, from), 0.8f * need(true, next, to ?: from))
 
         // Halfway through the fade, what has to move or change crosses over: it fades out, then in at its new place.
         val late = to != null && fade >= 0.5f
         val place = if (late) next else here
         val crossing = if (to == null) 1f else kotlin.math.abs(fade - 0.5f) * 2
         val clockAlpha = if (here.clockTop == next.clockTop && here.clockRight == next.clockRight && here.beside?.edge == next.beside?.edge) 1f else crossing
-        val infoAlpha = if (here.infoRight == next.infoRight && here.beside?.edge == next.beside?.edge) 1f else crossing
+        val infoAlpha = if (here.infoRight == next.infoRight && here.infoTop == next.infoTop && here.beside?.edge == next.beside?.edge) 1f else crossing
 
         // Burn-in: the text wanders a few dp, one step a minute, never repeating soon. It glides there as the clock rolls.
         val minute = now.toEpochSecond() / 60 - 1 + roll.toDouble()
@@ -287,12 +293,19 @@ class SaverView(context: Context) : FrameLayout(context) {
 
         // The rest gets whatever the clock leaves, so long titles shorten rather than run into it.
         val edge = besideEdge ?: if (place.infoRight) width - margin + dx else margin + dx
-        val room = besideRoom ?: width - 2 * margin - if (place.clockTop) 0f else clockWidth + 72 * dp
+        val room = besideRoom ?: width - 2 * margin - if (place.clockTop != place.infoTop) 0f else clockWidth + 72 * dp
         val caption = (if (late) to else from)?.caption
         layer(canvas, infoAlpha) {
-            var top = bottom
-            if (caption != null) top = drawCaption(canvas, caption, edge, place.infoRight, bottom, minOf(room, 620 * dp), if (infoAlpha < 1f) 1f else crossing)
-            drawNowPlaying(canvas, edge, place.infoRight, if (caption != null) top - 34 * dp else bottom, room, accent, infoAlpha)
+            // The caption is nearest the screen's edge, so it stays put when the music starts or stops.
+            val captionBottom = if (place.infoTop) 46 * dp + dy + captionPaint.textSize * 0.75f + if (caption?.credit != null) 25 * dp else 0f else bottom
+            var top = captionBottom
+            if (caption != null) top = drawCaption(canvas, caption, edge, place.infoRight, captionBottom, minOf(room, 620 * dp), if (infoAlpha < 1f) 1f else crossing)
+            val artBottom = when {
+                place.infoTop -> 92 * dp + if (caption != null) captionBottom + 28 * dp else 46 * dp + dy
+                caption != null -> top - 34 * dp
+                else -> bottom
+            }
+            drawNowPlaying(canvas, edge, place.infoRight, artBottom, room, accent, infoAlpha)
         }
     }
 

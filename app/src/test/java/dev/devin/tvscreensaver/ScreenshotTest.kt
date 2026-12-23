@@ -107,6 +107,8 @@ class ScreenshotTest {
         }
         at("9-top-right", "york-harbor", Placement(clockTop = true, clockRight = true, infoRight = true))
         at("9-bottom-right", "fuji", Placement(clockRight = true))
+        at("9-all-top", "york-harbor", Placement(clockTop = true, infoTop = true))
+        at("9-info-above", "fuji", Placement(infoTop = true, infoRight = false))
         at("9-top-left", "labrador", Placement(clockTop = true, infoRight = false))
     }
 
@@ -139,9 +141,12 @@ class ScreenshotTest {
             val random = kotlin.random.Random(1)
             return IntArray(96 * 54) { i -> if (i % 96 in quietX && i / 96 in quietY) 0xFF808080.toInt() else random.nextInt() or (0xFF shl 24) }
         }
-        assertEquals(Placement(clockTop = true, clockRight = true), placementFor(image(50..95, 0..27)).copy(infoRight = false))
-        assertEquals(Placement(clockRight = true), placementFor(image(50..95, 26..53)))
-        assertEquals(Placement(), placementFor(image(0..45, 26..53)))
+        with(placementFor(image(50..95, 0..27))) { assertEquals(true to true, clockTop to clockRight) }
+        with(placementFor(image(50..95, 26..53))) { assertEquals(false to true, clockTop to clockRight) }
+        with(placementFor(image(0..45, 26..53))) { assertEquals(false to false, clockTop to clockRight) }
+        // Everything at the top when that's the quiet half, and never both in one corner.
+        assertEquals(Placement(clockTop = true, infoTop = true), placementFor(image(0..95, 0..27)))
+        assertEquals(Placement(), placementFor(image(0..95, 26..53)))
         assertEquals(Placement(), placementFor(IntArray(96 * 54) { 0xFF336699.toInt() }))
     }
 
