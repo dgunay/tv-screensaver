@@ -11,6 +11,8 @@ and the TV's folder is made to match: new ones copied, deleted ones removed.
 Captions come from the photo itself: the nearest town, then the date and time. The town is looked up here, in a list of
 places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos were taken never goes to a service. A
 `name.txt` beside an image (title, then credit) is used instead when there is one.
+
+A motion photo's clip is cut to match its still, without sound, and goes along as `name.mp4`.
 """
 import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
@@ -94,7 +96,24 @@ def convert(src, out):
         else:
             run("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "65", ")",
                 "(", upright, "-resize", "1920x1080", ")", "-gravity", "center", "-composite", "-colorspace", "sRGB", "-strip", "-quality", "88", made)
+        try: motion(src, w, h, made, Path(d), out.with_suffix(".mp4"))
+        except (subprocess.SubprocessError, OSError) as e: log("no clip from", src.name, "-", (getattr(e, "stderr", None) or str(e)).strip()[-200:])
         os.rename(made, out)
+
+
+def motion(src, w, h, still, work, out):
+    """Phones store a motion photo's clip as an MP4 inside the image file, after the picture."""
+    starts = [m.start() for m in re.finditer(rb"....ftyp(mp4|iso|qt  |avc|hvc|3gp)", src.read_bytes(), re.S) if m.start() > 100]
+    if not starts: return
+    raw, made = work / "raw.mp4", work / "clip.mp4"
+    raw.write_bytes(src.read_bytes()[starts[-1]:])
+    # The clip covers the same part of the screen as the photo: all of it, or the middle of the blurred backing.
+    pw = 1920 if w / h >= 1.25 else round(1080 * w / h / 2) * 2
+    fit = f"[1:v]scale={pw}:1080:force_original_aspect_ratio=increase,crop={pw}:1080,setsar=1[v];[0:v][v]overlay=(W-w)/2:0:shortest=1,fps=30,format=yuv420p"
+    subprocess.run(["nice", "-n", "15", "ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30", "-i", still, "-i", raw, "-filter_complex", fit,
+                    "-t", "6", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-map_metadata", "-1", "-movflags", "+faststart", made],
+                   check=True, capture_output=True, text=True, timeout=180)
+    os.rename(made, out)
 
 
 # ---- Captions -----------------------------------------------------------------------------------------------------
@@ -187,9 +206,10 @@ def prepare():
             side = READY / f"{stem}.txt"
             if not side.exists() or hashlib.sha1(side.read_bytes()).hexdigest()[:8] != tag: side.write_bytes(text)
             want.add(side.name)
+        if (READY / f"{stem}.mp4").exists(): want.add(f"{stem}.mp4")
     for old in READY.iterdir():
         keep = old.with_suffix(".jpg").name if old.suffix == ".auto" else old.name
-        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto"} and keep not in want: old.unlink()
+        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto", ".mp4"} and keep not in want: old.unlink()
     return want
 
 
@@ -209,7 +229,7 @@ def sync(want):
     here = {n: (READY / n).stat().st_size for n in want}
     listing = shell(f"mkdir -p {TV_DIR} && cd {TV_DIR} && for f in *; do [ -f \"$f\" ] && stat -c '%s %n' \"$f\"; done; true")
     there = {n: int(s) for s, n in (l.split(" ", 1) for l in listing.splitlines() if l)}
-    add = sorted((n for n in want if there.get(n) != here[n]), key=lambda n: n.endswith(".jpg"))  # captions first
+    add = sorted((n for n in want if there.get(n) != here[n]), key=lambda n: n.endswith(".jpg"))  # captions and clips first
     drop = [n for n in there if n not in want]
     for n in add:
         # Copied under another name first, so the screensaver never opens half an image.

@@ -10,8 +10,11 @@ import java.io.File
 /** An image's caption, from a sidecar file next to it: `name.txt`, title on line 1, credit on line 2. */
 data class Caption(val title: String, val credit: String?)
 
-/** A decoded image, ready to draw: about screen size, with its caption and an accent colour for the clock. */
-class Photo(val bitmap: Bitmap, val caption: Caption?, val accent: Int)
+/**
+ * A decoded image, ready to draw: about screen size, with its caption, an accent colour for the clock and where the
+ * clock goes. [clip] is a motion photo's video, which the desktop puts beside the image as `name.mp4`.
+ */
+class Photo(val bitmap: Bitmap, val caption: Caption?, val accent: Int, val placement: Placement = Placement(), val clip: File? = null)
 
 private val imageTypes = setOf("jpg", "jpeg", "png", "webp")
 
@@ -89,5 +92,6 @@ fun liftForText(color: Int): Int {
 
 fun loadPhoto(file: File, width: Int, height: Int): Photo? {
     val bitmap = decodeForScreen(file, width, height) ?: return null
-    return Photo(bitmap, readCaption(file), accentOf(bitmap))
+    val clip = File(file.parentFile, file.nameWithoutExtension + ".mp4").takeIf { it.isFile }
+    return Photo(bitmap, readCaption(file), accentOf(bitmap), placementFor(bitmap), clip)
 }

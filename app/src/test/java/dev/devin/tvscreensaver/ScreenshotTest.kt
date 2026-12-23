@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,6 +97,29 @@ class ScreenshotTest {
     }
     @Test fun rollingHour() = shot("8-rolling-hour") {
         now = evening.withHour(22).withMinute(0); show(photo("labrador"), animate = false); weather = clear; roll = 0.45f
+    }
+
+    /** The other corners, whatever these images would have chosen. */
+    @Test fun corners() {
+        fun at(name: String, image: String, p: Placement) = shot(name) {
+            val it = photo(image)
+            show(Photo(it.bitmap, it.caption, it.accent, p), animate = false); weather = rain; track = dreams
+        }
+        at("9-top-right", "york-harbor", Placement(clockTop = true, clockRight = true, infoRight = true))
+        at("9-bottom-right", "fuji", Placement(clockRight = true))
+        at("9-top-left", "labrador", Placement(clockTop = true, infoRight = false))
+    }
+
+    @Test fun picksTheQuietCorner() {
+        // Noise everywhere but one corner
+        fun image(quietX: IntRange, quietY: IntRange): IntArray {
+            val random = kotlin.random.Random(1)
+            return IntArray(96 * 54) { i -> if (i % 96 in quietX && i / 96 in quietY) 0xFF808080.toInt() else random.nextInt() or (0xFF shl 24) }
+        }
+        assertEquals(Placement(clockTop = true, clockRight = true), placementFor(image(50..95, 0..27)).copy(infoRight = false))
+        assertEquals(Placement(clockRight = true), placementFor(image(50..95, 26..53)))
+        assertEquals(Placement(), placementFor(image(0..45, 26..53)))
+        assertEquals(Placement(), placementFor(IntArray(96 * 54) { 0xFF336699.toInt() }))
     }
 
     /** Nothing pushed to the photos folder yet. */
