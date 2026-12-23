@@ -22,6 +22,8 @@ data class Weather(
     val low: Int?,
     /** "Rain until 5 PM", "Rain likely around 3 PM", or null when the next hours look dry. */
     val rain: String?,
+    /** The temperature in Celsius too, when [temperature] is in Fahrenheit. */
+    val celsius: Int? = null,
 )
 
 /** Kinds of sky, enough to pick an icon and a word. */
@@ -67,9 +69,12 @@ fun parseWeather(json: String, now: ZonedDateTime, is24h: Boolean = false): Weat
     }
     val daily = root.optJSONObject("daily")
     fun today(key: String) = daily?.optJSONArray(key)?.optDouble(0)?.takeIf { !it.isNaN() }?.roundToInt()
+    val degrees = current.getDouble("temperature_2m")
+    val fahrenheit = root.optJSONObject("current_units")?.optString("temperature_2m") == "°F"
     return Weather(
-        current.getDouble("temperature_2m").roundToInt(), code, current.optInt("is_day", 1) == 1,
+        degrees.roundToInt(), code, current.optInt("is_day", 1) == 1,
         today("temperature_2m_max"), today("temperature_2m_min"), rainNote(hours, code, now, is24h),
+        if (fahrenheit) ((degrees - 32) / 1.8).roundToInt() else null,
     )
 }
 
