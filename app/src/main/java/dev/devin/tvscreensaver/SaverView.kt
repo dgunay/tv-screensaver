@@ -117,6 +117,8 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     private val clip = ClipPlayer(this)
     private var current: Photo? = null
+    /** How many steps the text has wandered. Starts somewhere new each time. */
+    private var wandered = now.toEpochSecond() / 60
     private var incoming: Photo? = null
     private var onFaded: ((Photo) -> Unit)? = null
     private var animator: ValueAnimator? = null
@@ -179,6 +181,7 @@ class SaverView(context: Context) : FrameLayout(context) {
         val old = current
         current = next
         incoming = null
+        wandered++
         fade = 0f
         if (old != null) onFaded?.invoke(old)
         onFaded = null
@@ -204,7 +207,10 @@ class SaverView(context: Context) : FrameLayout(context) {
     }
 
     // The launcher's fonts: rounded Google Sans Flex for the clock, Manrope for everything else.
-    private val clockPaint = text(CLOCK_DP, R.font.gsf_clock).apply { letterSpacing = -0.04f }
+    private val clockPaint = text(CLOCK_DP, R.font.gsf_clock).apply {
+        letterSpacing = -0.075f
+        fontFeatureSettings = "tnum" // digits all as wide as each other, so the colon stays put as they change
+    }
     private val datePaint = text(25f, R.font.manrope_500)
     private val tempPaint = text(25f, R.font.manrope_600)
     private val notePaint = text(21f, R.font.manrope_400, 0xC8FFFFFF.toInt())
@@ -275,10 +281,11 @@ class SaverView(context: Context) : FrameLayout(context) {
         val clockAlpha = if (here.clockTop == next.clockTop && here.clockRight == next.clockRight && here.beside?.edge == next.beside?.edge) 1f else crossing
         val infoAlpha = if (here.infoRight == next.infoRight && here.infoTop == next.infoTop && here.beside?.edge == next.beside?.edge) 1f else crossing
 
-        // Burn-in: the text wanders a few dp, one step a minute, never repeating soon. It glides there as the clock rolls.
-        val minute = now.toEpochSecond() / 60 - 1 + roll.toDouble()
-        val dx = (14 * dp * sin(2 * PI * minute / 37)).toFloat()
-        val dy = (8 * dp * sin(2 * PI * minute / 23)).toFloat()
+        // Burn-in: the text wanders a few dp, one step an image, never repeating soon. It glides there during the
+        // crossfade, where it isn't noticed, and never while the clock rolls. With no images it goes by the minute.
+        val step = if (from == null) now.toEpochSecond() / 60.0 else wandered + if (to != null) fade.toDouble() else 0.0
+        val dx = (14 * dp * sin(2 * PI * step / 37)).toFloat()
+        val dy = (8 * dp * sin(2 * PI * step / 23)).toFloat()
         val bottom = height - 46 * dp + dy
         val margin = 60 * dp
 
@@ -395,27 +402,22 @@ class SaverView(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * The digits that changed roll up into place; the rest don't roll. When the time gets
-     * wider or narrower, as from 9:59 to 10:00, everything slides sideways together, so nothing jumps or overlaps.
+     * The digits that changed roll up into place; the rest stay still. When the time gets wider or narrower, as from
+     * 9:59 to 10:00, all of it rolls, colon included: nothing ever slides sideways.
      */
     private fun drawRoll(canvas: Canvas, old: String, new: String, oldLeft: Float, newLeft: Float, baseline: Float) {
         val step = clockPaint.textSize * 0.45f
-        // Matched from the right, so 9:59 to 10:00 lines the minutes up. A digit only one of them has moves with its neighbour.
-        val shared = minOf(old.length, new.length)
-        fun oldX(fromRight: Int) = oldLeft + clockPaint.measureText(old, 0, old.length - fromRight)
-        fun newX(fromRight: Int) = newLeft + clockPaint.measureText(new, 0, new.length - fromRight)
-        fun shift(fromRight: Int) = minOf(fromRight, shared).let { newX(it) - oldX(it) }
-        for (n in 1..old.length) {
-            val i = old.length - n
-            if (new.getOrNull(new.length - n) == old[i]) continue
-            faded(clockPaint, 1f - roll * 1.6f) { canvas.drawText(old, i, i + 1, oldX(n) + shift(n) * roll, baseline - roll * step, it) }
+        val all = old.length != new.length
+        fun roll(time: String, other: String, left: Float, y: Float, alpha: Float) {
+            for (i in time.indices) if (all || time[i] != other[i]) {
+                faded(clockPaint, alpha) { canvas.drawText(time, i, i + 1, left + clockPaint.measureText(time, 0, i), baseline + y, it) }
+            }
         }
-        for (n in 1..new.length) {
-            val i = new.length - n
-            val changed = old.getOrNull(old.length - n) != new[i]
-            val y = if (changed) baseline + (1f - roll) * step else baseline
-            faded(clockPaint, if (changed) roll * 1.6f - 0.6f else 1f) { canvas.drawText(new, i, i + 1, newX(n) - shift(n) * (1f - roll), y, it) }
+        roll(old, new, oldLeft, -roll * step, 1f - roll * 1.6f)
+        if (!all) for (i in new.indices) if (new[i] == old[i]) {
+            canvas.drawText(new, i, i + 1, newLeft + clockPaint.measureText(new, 0, i), baseline, clockPaint)
         }
+        roll(new, old, newLeft, (1f - roll) * step, roll * 1.6f - 0.6f)
     }
 
     /** Draws with [paint] faded to [alpha], its shadow included (Android leaves a see-through shadow colour as it is). */
