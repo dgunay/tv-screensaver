@@ -110,6 +110,15 @@ class ScreenshotTest {
         at("9-top-left", "labrador", Placement(clockTop = true, infoRight = false))
     }
 
+    /** One track giving way to the next, step by step. */
+    @Test fun changingTrack() = listOf(0.1f, 0.2f, 0.26f, 0.32f, 0.42f, 0.99f).forEachIndexed { i, at ->
+        shot("10-track-change-$i") {
+            show(photo("catskills"), animate = false); track = dreams
+            track = Track("Somewhere in Between", "Jacob LaVallee", Bitmap.createBitmap(184, 184, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF8A7BC8.toInt()) })
+            swap = at
+        }
+    }
+
     @Test fun picksTheQuietCorner() {
         // Noise everywhere but one corner
         fun image(quietX: IntRange, quietY: IntRange): IntArray {

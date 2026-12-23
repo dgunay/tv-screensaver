@@ -2,6 +2,7 @@ package dev.devin.tvscreensaver
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,6 +14,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
@@ -61,6 +63,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         roller?.cancel()
         roll = 1f
+        swapper?.cancel()
         super.onDetachedFromWindow()
     }
     var is24h = false
@@ -68,7 +71,32 @@ class SaverView(context: Context) : FrameLayout(context) {
     var weather: Weather? = null
         set(value) { field = value; redraw() }
     var track: Track? = null
-        set(value) { field = value; bars.visibility = if (value == null) GONE else VISIBLE; redraw() }
+        set(value) {
+            if (value === field) return
+            leaving = field
+            field = value
+            val before = leaving?.art
+            sameCover = before != null && value?.art?.sameAs(before) == true
+            swapper?.cancel()
+            if (isAttachedToWindow) swapper = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = SWAP_MS
+                interpolator = LinearInterpolator()
+                addUpdateListener { swap = it.animatedValue as Float }
+                start()
+            } else swap = 1f
+        }
+
+    /** The track before, while it fades out, and how far that has gone, 0 to 1. Settable for renders. */
+    private var leaving: Track? = null
+    private var swapper: ValueAnimator? = null
+    private var sameCover = false
+    var swap = 1f
+        set(value) {
+            field = value
+            if (value == 1f && swapper != null) leaving = null
+            bars.visibility = if (track == null && leaving == null) GONE else VISIBLE
+            redraw()
+        }
 
     private val bars = BarsView(context).apply { visibility = GONE }
 
@@ -164,7 +192,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     private val trackPaint = text(18f, R.font.manrope_600)
     private val artistPaint = text(15f, R.font.manrope_400, 0xC8FFFFFF.toInt())
     private val captionPaint = text(17f, R.font.manrope_500, 0xDDFFFFFF.toInt())
-    private val creditPaint = text(14.5f, R.font.manrope_400, 0x9EFFFFFF.toInt())
+    private val creditPaint = text(14.5f, R.font.manrope_400, 0xC8FFFFFF.toInt())
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val scrimPaint = Paint()
     private val topScrimPaint = Paint()
@@ -209,7 +237,8 @@ class SaverView(context: Context) : FrameLayout(context) {
             paint.alpha = (255 * strength).toInt()
             if (strength > 0f) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         }
-        fun bottomShade(p: Placement, photo: Photo?) = if (!p.clockTop) 1f else if (track != null || photo?.caption != null) 0.75f else 0f
+        val playing = if (track != null && (leaving != null || swap == 1f)) 1f else if (track != null) swap else if (leaving != null) 1f - swap else 0f
+        fun bottomShade(p: Placement, photo: Photo?) = if (!p.clockTop) 1f else if (photo?.caption != null) 1f else playing
         shade(scrimPaint, bottomShade(here, from), bottomShade(next, to ?: from))
         shade(topScrimPaint, if (here.clockTop) 0.8f else 0f, if (next.clockTop) 0.8f else 0f)
 
@@ -240,9 +269,8 @@ class SaverView(context: Context) : FrameLayout(context) {
         layer(canvas, infoAlpha) {
             var top = bottom
             if (caption != null) top = drawCaption(canvas, caption, edge, place.infoRight, bottom, minOf(room, 620 * dp), if (infoAlpha < 1f) 1f else crossing)
-            track?.let { drawTrack(canvas, it, edge, place.infoRight, if (caption != null) top - 34 * dp else bottom, room, accent) }
+            drawNowPlaying(canvas, edge, place.infoRight, if (caption != null) top - 34 * dp else bottom, room, accent, infoAlpha)
         }
-        bars.alpha = infoAlpha
     }
 
     /** Draws a group of things faded as one. */
@@ -338,35 +366,86 @@ class SaverView(context: Context) : FrameLayout(context) {
         return baseline - captionPaint.textSize * 0.75f
     }
 
-    private fun drawTrack(canvas: Canvas, track: Track, edge: Float, toRight: Boolean, bottom: Float, room: Float, accent: Int) {
+    /**
+     * The track, or the change from one to the next, in the manner of Material 3 Expressive: the words roll up like the
+     * clock's digits, and the new cover arrives small and round, then springs open into a rounded square. What stays the
+     * same from one track to the next, such as the cover within an album, stays still.
+     */
+    private fun drawNowPlaying(canvas: Canvas, edge: Float, toRight: Boolean, bottom: Float, room: Float, accent: Int, alpha: Float) {
+        val new = track
+        val old = if (swap < 1f) leaving else null
+        val seconds = swap * SWAP_MS / 1000f
+        val gone = (seconds / 0.22f).coerceIn(0f, 1f)
+        val come = ((seconds - 0.16f) / 0.22f).coerceIn(0f, 1f)
+        val spring = if (swap == 1f) 1f else spring(seconds - 0.16f)
+
         val art = 92 * dp
         val artLeft = if (toRight) edge - art else edge
-        val artRight = artLeft + art
-        val cy = bottom - art / 2
-        val corner = 14 * dp
-        val bitmap = track.art
-        if (bitmap != null) {
-            // Filled with the cover rather than clipped to the shape, which would leave jagged corners.
-            matrix.setScale(art / bitmap.width, art / bitmap.height)
-            matrix.postTranslate(artLeft, cy - art / 2)
-            artPaint.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(matrix) }
-            canvas.drawRoundRect(artLeft, cy - art / 2, artRight, cy + art / 2, corner, corner, artPaint)
-            artPaint.shader = null
-        } else {
-            accentPaint.color = ColorUtils.setAlphaComponent(accent, 0x66)
-            canvas.drawRoundRect(artLeft, cy - art / 2, artRight, cy + art / 2, corner, corner, accentPaint)
+        val top = bottom - art
+        if (sameCover && new != null) drawArt(canvas, new.art, artLeft, top, art, accent, 1f, 1f)
+        else {
+            if (old != null) drawArt(canvas, old.art, artLeft, top, art, accent, 1f - gone, 1f - 0.3f * gone)
+            if (new != null) drawArt(canvas, new.art, artLeft, top, art, accent, come, spring)
         }
 
         // Title and artist beside the art, on the side away from the screen's edge, then the bars beyond the title.
-        val textEdge = if (toRight) artLeft - 20 * dp else artRight + 20 * dp
+        val textEdge = if (toRight) artLeft - 20 * dp else artLeft + art + 20 * dp
         val max = minOf(340 * dp, room - art - 20 * dp - 40 * dp)
-        drawLine(canvas, track.title, textEdge, toRight, cy - 3 * dp, trackPaint, max, 1f)
-        track.artist?.let { drawLine(canvas, it, textEdge, toRight, cy + 20 * dp, artistPaint, max, 1f) }
-        val beyond = minOf(trackPaint.measureText(track.title), max) + 12 * dp
-        // Moves the bars' view; setting a translation doesn't redraw this one.
+        fun words(t: Track, y: Float, alpha: Float) {
+            drawLine(canvas, t.title, textEdge, toRight, y - 3 * dp, trackPaint, max, alpha)
+            t.artist?.let { drawLine(canvas, it, textEdge, toRight, y + 20 * dp, artistPaint, max, alpha) }
+        }
+        val cy = bottom - art / 2
+        val step = 22 * dp
+        val sameWords = old != null && old.title == new?.title && old.artist == new.artist
+        if (sameWords && new != null) words(new, cy, 1f)
+        else {
+            if (old != null) words(old, cy - step * gone, 1f - gone)
+            if (new != null) words(new, cy + step * (1f - spring), come)
+        }
+
+        // Moves the bars' view; setting a translation doesn't redraw this one. They slide from one title's end to the next's:
+        // out ahead of a longer title, and in only after a longer one has gone, so they never cross the words.
+        fun reach(t: Track) = minOf(trackPaint.measureText(t.title), max) + 12 * dp
+        val beyond = if (old != null && new != null) {
+            val slide = if (reach(new) > reach(old)) spring(seconds) else spring
+            reach(old) + (reach(new) - reach(old)) * slide
+        } else reach(new ?: old ?: return)
         bars.color = accent
         bars.translationX = if (toRight) textEdge - beyond - bars.width else textEdge + beyond
         bars.translationY = cy - 9 * dp - bars.height / 2f
+        bars.alpha = alpha * if (old != null && new != null) 1f else if (new != null) come else 1f - gone
+    }
+
+    /** A spring let go at 0 and settling at 1, [t] seconds on: the launcher's, slowed for a bigger, farther screen. */
+    private fun spring(t: Float): Float {
+        if (t <= 0f) return 0f
+        val damping = 0.65f
+        val speed = 13f
+        val swing = speed * kotlin.math.sqrt(1 - damping * damping)
+        return 1f - kotlin.math.exp(-damping * speed * t) * (kotlin.math.cos(swing * t) + damping * speed / swing * kotlin.math.sin(swing * t))
+    }
+
+    /** The cover, [open] from 0 (small and round) to 1 (full size, a rounded square); a spring may take it a little past. */
+    private fun drawArt(canvas: Canvas, bitmap: Bitmap?, left: Float, top: Float, full: Float, accent: Int, alpha: Float, open: Float) {
+        if (alpha <= 0f) return
+        val size = full * (0.55f + 0.45f * open)
+        val inset = (full - size) / 2
+        val x = left + inset
+        val y = top + inset
+        val corner = (size / 2 + (14 * dp - size / 2) * open).coerceIn(8 * dp, size / 2)
+        if (bitmap != null) {
+            // Filled with the cover rather than clipped to the shape, which would leave jagged corners.
+            matrix.setScale(size / bitmap.width, size / bitmap.height)
+            matrix.postTranslate(x, y)
+            artPaint.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(matrix) }
+            artPaint.alpha = (255 * alpha).toInt()
+            canvas.drawRoundRect(x, y, x + size, y + size, corner, corner, artPaint)
+            artPaint.shader = null
+        } else {
+            accentPaint.color = ColorUtils.setAlphaComponent(accent, (0x66 * alpha).toInt())
+            canvas.drawRoundRect(x, y, x + size, y + size, corner, corner, accentPaint)
+        }
     }
 
     private fun drawLine(canvas: Canvas, s: String, edge: Float, toRight: Boolean, baseline: Float, paint: TextPaint, max: Float, alpha: Float) {
@@ -377,6 +456,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     companion object {
         const val CROSSFADE_MS = 2_500L
         private const val ROLL_MS = 800L
+        private const val SWAP_MS = 1_000L
         /** Devin wants the clock to take no more than a sixth of the screen: this makes the digits under 90 of its 540 dp. */
         private const val CLOCK_DP = 120f
         private val DATE = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)

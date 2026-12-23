@@ -23,6 +23,9 @@ class NowPlayingAccess : NotificationListenerService()
 /**
  * Follows the TV's active media sessions (Spotify publishes one) and reports the playing track, or null.
  * Without notification-listener access it reports null and stays quiet: Now Playing never blocks the screensaver.
+ *
+ * Between two songs there's a moment with nothing playing, and a cover can arrive after its title. Both are waited out
+ * for a second or two, so the screen goes from one finished track to the next.
  */
 class NowPlaying(
     private val context: Context,
@@ -35,8 +38,10 @@ class NowPlaying(
     private val sessions = context.getSystemService(MediaSessionManager::class.java)
     private val access = ComponentName(context, NowPlayingAccess::class.java)
     private var controllers = emptyList<MediaController>()
-    private var shownKey: String? = null
-    private var shown: Track? = null
+    /** The latest track asked for, which may still be waiting for its cover, and whether [onChange] has had it. */
+    private var key: String? = null
+    private var delivered = false
+    private var hasArt = false
     private var stopped = false
 
     private val callback = object : MediaController.Callback() {
@@ -60,8 +65,7 @@ class NowPlaying(
         runCatching { sessions.removeOnActiveSessionsChangedListener(sessionsChanged) }
         controllers.forEach { it.unregisterCallback(callback) }
         controllers = emptyList()
-        shown?.art?.recycle()
-        shown = null
+        main.removeCallbacksAndMessages(this)
     }
 
     private fun refresh() {
@@ -81,27 +85,41 @@ class NowPlaying(
         val playing = controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
         val meta = playing?.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        if (title.isNullOrBlank()) return show(null, null)
+        if (title.isNullOrBlank()) {
+            if (key != null && !hiding) { hiding = true; later(GAP_MS) { hiding = false; show(null, null) } }
+            return
+        }
         val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-        val key = "$title\u0000$artist"
-        if (key == shownKey) return
+        val newKey = "$title\u0000$artist"
         val bitmap = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        if (bitmap != null) return show(key, Track(title, artist, squareCopy(bitmap, artSize)))
-        // Show the words now and the art when it arrives.
-        show(key, Track(title, artist, null))
+        if (newKey == key) {
+            if (hiding) { hiding = false; main.removeCallbacksAndMessages(this); if (!delivered) show(key, Track(title, artist, null)) }
+            if (hasArt || bitmap == null) return
+        }
+        main.removeCallbacksAndMessages(this)
+        hiding = false
+        if (bitmap != null) return show(newKey, Track(title, artist, squareCopy(bitmap, artSize)))
+        // Give the cover a moment to arrive, then show the words without it.
+        key = newKey; delivered = false; hasArt = false
+        later(ART_WAIT_MS) { show(newKey, Track(title, artist, null)) }
         val uri = meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: meta.getString(MediaMetadata.METADATA_KEY_ART_URI) ?: return
         background.execute {
             val art = runCatching { loadArt(uri) }.getOrNull() ?: return@execute
-            main.post { if (shownKey == key && !stopped) show(key, Track(title, artist, art)) else art.recycle() }
+            main.post { if (key == newKey && !hasArt && !stopped) { main.removeCallbacksAndMessages(this); hiding = false; show(newKey, Track(title, artist, art)) } }
         }
     }
 
-    private fun show(key: String?, track: Track?) {
-        val old = shown
-        shownKey = key
-        shown = track
+    private var hiding = false
+
+    /** Runs [then] after [ms], unless something newer comes first. */
+    private fun later(ms: Long, then: () -> Unit) = main.postAtTime({ if (!stopped) then() }, this, android.os.SystemClock.uptimeMillis() + ms)
+
+    // Covers are small and may still be fading out on screen, so they're left to the garbage collector, not recycled.
+    private fun show(newKey: String?, track: Track?) {
+        key = newKey
+        delivered = true
+        hasArt = track?.art != null
         onChange(track)
-        if (old?.art != null && old.art !== track?.art) old.art.recycle()
     }
 
     private fun loadArt(uri: String): Bitmap? {
@@ -110,6 +128,11 @@ class NowPlaying(
         } else context.contentResolver.openInputStream(android.net.Uri.parse(uri))
         val full = stream?.use { BitmapFactory.decodeStream(it) } ?: return null
         return squareCopy(full, artSize).also { if (it !== full) full.recycle() }
+    }
+
+    private companion object {
+        const val GAP_MS = 2_000L
+        const val ART_WAIT_MS = 1_500L
     }
 }
 
