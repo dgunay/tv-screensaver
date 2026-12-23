@@ -311,6 +311,14 @@ class SaverView(context: Context) : FrameLayout(context) {
     /** Today's high and low, as "61/46". */
     private fun highLow(wx: Weather) = if (wx.high != null && wx.low != null) "${wx.high}/${wx.low}" else null
 
+    /** The middle of [text]'s ink, from where it's drawn. */
+    private fun middle(paint: Paint, text: String): Float {
+        paint.getTextBounds(text, 0, text.length, bounds)
+        return bounds.exactCenterX()
+    }
+
+    private val bounds = android.graphics.Rect()
+
     /** From the clock's baseline to the weather's last one. */
     private fun weatherHeight() = weather?.let { if (highLow(it) != null) 70 * dp else 46 * dp } ?: 0f
 
@@ -347,7 +355,8 @@ class SaverView(context: Context) : FrameLayout(context) {
         val line = clockBaseline + 46 * dp
         drawSky(canvas, sky, wx.day, left + icon / 2, line - 9 * dp, icon, Color.WHITE, 0xFFFFC94D.toInt())
         canvas.drawText(temp, left + tempAt, line, tempPaint)
-        highLow(wx)?.let { canvas.drawText(it, left + tempAt, bottom, artistPaint) }
+        // Centred under the digits as they look: the degree sign and the space around the glyphs don't count.
+        highLow(wx)?.let { canvas.drawText(it, left + tempAt + middle(tempPaint, "${wx.temperature}") - middle(artistPaint, it), bottom, artistPaint) }
         canvas.drawText(note, left + noteAt, line, notePaint)
         return maxOf(timeWidth, dateWidth, weatherWidth)
     }
