@@ -346,18 +346,18 @@ class SaverView(context: Context) : FrameLayout(context) {
         val wx = weather ?: return maxOf(timeWidth, dateWidth)
         val icon = 30 * dp
         val sky = sky(wx.code)
-        val temp = "${wx.temperature}°"
+        val temp = "${wx.temperature}°" + if (wx.celsius != null) "F" else ""
         val note = wx.rain ?: sky.label
         val tempAt = icon + 12 * dp
         val celsius = wx.celsius?.let { "$it°C" }
-        val celsiusAt = tempAt + tempPaint.measureText(temp) + 10 * dp
-        val noteAt = (if (celsius != null) celsiusAt + notePaint.measureText(celsius) else celsiusAt - 10 * dp) + 16 * dp
+        val celsiusAt = tempAt + tempPaint.measureText(temp) + 14 * dp
+        val noteAt = (if (celsius != null) celsiusAt + tempPaint.measureText(celsius) else celsiusAt - 14 * dp) + 16 * dp
         val weatherWidth = noteAt + notePaint.measureText(note)
         val left = start(weatherWidth)
         val line = clockBaseline + 46 * dp
         drawSky(canvas, sky, wx.day, left + icon / 2, line - 9 * dp, icon, Color.WHITE, 0xFFFFC94D.toInt())
         canvas.drawText(temp, left + tempAt, line, tempPaint)
-        if (celsius != null) canvas.drawText(celsius, left + celsiusAt, line, notePaint)
+        if (celsius != null) canvas.drawText(celsius, left + celsiusAt, line, tempPaint)
         // Centred under the digits as they look: the degree sign and the space around the glyphs don't count.
         highLow(wx)?.let { canvas.drawText(it, left + tempAt + middle(tempPaint, "${wx.temperature}") - middle(artistPaint, it), bottom, artistPaint) }
         canvas.drawText(note, left + noteAt, line, notePaint)
