@@ -14,3 +14,5 @@ app/screenshots/
 # Devin's photos and TV screenshots
 photos/
 reference/
+# Working notes for agents, local only
+AGENTS.md
