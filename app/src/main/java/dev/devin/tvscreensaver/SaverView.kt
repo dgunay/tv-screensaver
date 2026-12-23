@@ -10,9 +10,11 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
+import android.provider.Settings
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
@@ -153,8 +155,11 @@ class SaverView(context: Context) : FrameLayout(context) {
 
     private fun startFade(ms: Long) {
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = ms
-            interpolator = DecelerateInterpolator(1.2f)
+            // The TV's own setting runs animations at double speed. That suits the rest, but a clip's fade has to keep
+            // time with the clip.
+            val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            duration = if (clipLeads && scale > 0f) (ms / scale).toLong() else ms
+            interpolator = if (clipLeads) AccelerateDecelerateInterpolator() else DecelerateInterpolator(1.2f)
             addUpdateListener { fade = it.animatedValue as Float; if (clipLeads) clip.alpha = fade }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: android.animation.Animator) = finishFade()
@@ -470,7 +475,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     companion object {
         const val CROSSFADE_MS = 2_500L
         /** The desktop holds a clip's first frame for 1.4 s (.dev/tv-photos), so it starts moving as this fade ends. */
-        private const val CLIP_FADE_MS = 1_700L
+        private const val CLIP_FADE_MS = 1_500L
         private const val ROLL_MS = 800L
         private const val SWAP_MS = 1_000L
         /** Devin wants the clock to take no more than a sixth of the screen: this makes the digits under 90 of its 540 dp. */
