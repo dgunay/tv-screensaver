@@ -1,5 +1,9 @@
 # Android TV Screensaver
 
+![Demo: a track change, the clock changing minute, a motion photo, then vertical photos](docs/demo.webp)
+
+*Rendered on a computer with the app's drawing code. The music and weather are sample data.*
+
 This is a screensaver for Android TV that is made to be incredibly specific to
 what I want.  
 
