@@ -12,6 +12,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -23,10 +24,11 @@ import kotlin.math.sin
  * Draws the whole screensaver on one canvas: the image (crossfading to the next), a scrim, the clock and date with the
  * weather at bottom left, and Now Playing over the image's caption at bottom right.
  *
- * A single plain View rather than Compose or a view tree: the TV is slow and short on memory, and the screen only
- * changes once a minute, on a new image or on a new track.
+ * Plain Views rather than Compose: the TV is slow and short on memory, and nearly everything only changes once a
+ * minute, on a new image or on a new track. The playing bars, which move constantly, are their own small view, so
+ * only they are redrawn.
  */
-class SaverView(context: Context) : View(context) {
+class SaverView(context: Context) : FrameLayout(context) {
     private val dp = resources.displayMetrics.density
 
     var now: ZonedDateTime = ZonedDateTime.now()
@@ -36,7 +38,14 @@ class SaverView(context: Context) : View(context) {
     var weather: Weather? = null
         set(value) { field = value; invalidate() }
     var track: Track? = null
-        set(value) { field = value; invalidate() }
+        set(value) { field = value; bars.visibility = if (value == null) GONE else VISIBLE; invalidate() }
+
+    private val bars = BarsView(context).apply { visibility = GONE }
+
+    init {
+        setWillNotDraw(false)
+        addView(bars, LayoutParams((BarsView.WIDTH_DP * dp).toInt(), (BarsView.HEIGHT_DP * dp).toInt()))
+    }
 
     private var current: Photo? = null
     private var incoming: Photo? = null
@@ -109,8 +118,8 @@ class SaverView(context: Context) : View(context) {
     private val datePaint = text(25f, R.font.manrope_500)
     private val tempPaint = text(25f, R.font.manrope_600)
     private val notePaint = text(21f, R.font.manrope_400, 0xC8FFFFFF.toInt())
-    private val trackPaint = text(25f, R.font.manrope_700)
-    private val artistPaint = text(20f, R.font.manrope_400, 0xC8FFFFFF.toInt())
+    private val trackPaint = text(18f, R.font.manrope_600)
+    private val artistPaint = text(15f, R.font.manrope_400, 0xC8FFFFFF.toInt())
     private val captionPaint = text(17f, R.font.manrope_500, 0xDDFFFFFF.toInt())
     private val creditPaint = text(14.5f, R.font.manrope_400, 0x9EFFFFFF.toInt())
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -229,23 +238,14 @@ class SaverView(context: Context) : View(context) {
 
         // Title and artist to the left of the art, centred on it, with small bars in the accent colour.
         val textRight = artLeft - 20 * dp
-        val max = minOf(460 * dp, room - art - 20 * dp - 40 * dp)
-        drawRight(canvas, track.title, textRight, cy - 4 * dp, trackPaint, max, 1f)
-        track.artist?.let { drawRight(canvas, it, textRight, cy + 26 * dp, artistPaint, max - 28 * dp, 1f) }
+        val max = minOf(340 * dp, room - art - 20 * dp - 40 * dp)
+        drawRight(canvas, track.title, textRight, cy - 3 * dp, trackPaint, max, 1f)
+        track.artist?.let { drawRight(canvas, it, textRight, cy + 20 * dp, artistPaint, max, 1f) }
         val titleWidth = minOf(trackPaint.measureText(track.title), max)
-        drawBars(canvas, textRight - titleWidth - 16 * dp, cy - 12 * dp, accent)
-    }
-
-    /** Three short bars, right edge at [right], vertically centred on [cy]: "playing". */
-    private fun drawBars(canvas: Canvas, right: Float, cy: Float, accent: Int) {
-        accentPaint.color = accent
-        val bar = 4 * dp
-        val heights = floatArrayOf(10f, 18f, 13f)
-        for (i in heights.indices) {
-            val x = right - (heights.size - i) * (bar + 3 * dp)
-            val half = heights[i] * dp / 2
-            canvas.drawRoundRect(x, cy - half, x + bar, cy + half, bar / 2, bar / 2, accentPaint)
-        }
+        // Moves the bars' view beside the title; setting a translation doesn't redraw this one.
+        bars.color = accent
+        bars.translationX = textRight - titleWidth - 12 * dp - bars.width
+        bars.translationY = cy - 9 * dp - bars.height / 2f
     }
 
     private fun drawRight(canvas: Canvas, s: String, right: Float, baseline: Float, paint: TextPaint, max: Float, alpha: Float) {
