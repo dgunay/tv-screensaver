@@ -23,7 +23,8 @@ photo's clip as a separate video of the same name.
 
 Vertical and square photos are shown whole on the right, and the text always goes in the same place on the left: `name.side`
 tells the app where. Two very tall stills share the screen, preferably from the same day or place, or else with similar
-colours.
+colours. So do two ordinary vertical ones from the same day, smaller, the left one high and the right one low. Two nearly
+identical shots never do.
 """
 import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
@@ -157,6 +158,9 @@ def unzip(z):
 def magick(*a): return subprocess.run(["nice", "-n", "15", "magick", *map(str, a)], check=True, capture_output=True, text=True, timeout=120).stdout
 
 
+def output(*a): return subprocess.run(list(map(str, a)), check=True, capture_output=True, timeout=120).stdout
+
+
 def load(src, work, name="in"):
     """The photo the right way up, as a file that's quick to read."""
     # A plain name: ImageMagick gives characters like [ and % in file names a meaning.
@@ -167,16 +171,19 @@ def load(src, work, name="in"):
 
 
 def look(src):
-    """What has to be known about a photo to plan for it: its shape, average colour, caption and whether it moves."""
+    """What has to be known about a photo to plan for it: its shape, average colour, a tiny copy to compare with others,
+    caption and whether it moves."""
     with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
         plain, upright = load(src, Path(d))
         w, h = map(int, magick("identify", "-format", "%w %h", upright).split())
         colour = [float(c) for c in magick(upright, "-alpha", "off", "-resize", "1x1!", "-format", "%[fx:u.r] %[fx:u.g] %[fx:u.b]", "info:").split()]
-        return {"shape": w / h, "colour": colour, "caption": describe(plain, src.name), "moves": clip_of(src) is not None}
+        tiny = output("magick", upright, "-alpha", "off", "-resize", "12x16!", "-depth", "8", "rgb:-").hex()
+        return {"shape": w / h, "colour": colour, "tiny": tiny, "caption": describe(plain, src.name), "moves": clip_of(src) is not None}
 
 
 FINISH = ["-colorspace", "sRGB", "-strip", "-quality", "90"]
 CARD_H, GAP = 984, 24  # a card's full height, and its distance from another card
+STEP = 184  # how much lower the right one of two shorter cards is
 MAX_CARD = 780  # the width of a single photo
 AREA = 940, 1872  # photos are centred between these, whatever their shape
 TEXT = 120  # where the text starts
@@ -225,14 +232,15 @@ def add_card(canvas, upright, box, work):
     return mask
 
 
-def cards(uprights, sizes, work, made, side):
-    """Whole photos as rounded cards, centred in [AREA] over a glow of their colours. Returns where each is, and its shape."""
+def cards(uprights, sizes, work, made, side, step=0):
+    """Whole photos as rounded cards, centred in [AREA] over a glow of their colours, each [step] lower than the one before.
+    Returns where each is, and its shape."""
     canvas = work / "canvas.miff"
     glow(uprights, canvas)
     x = first = even((sum(AREA) - sum(w for w, _ in sizes) - GAP * (len(sizes) - 1)) / 2)
     boxes, masks = [], []
-    for upright, (w, h) in zip(uprights, sizes):
-        boxes.append((x, even((1080 - h) / 2), w, h))
+    for i, (upright, (w, h)) in enumerate(zip(uprights, sizes)):
+        boxes.append((x, even((1080 - h - step * (len(sizes) - 1)) / 2 + i * step), w, h))
         masks.append(add_card(canvas, upright, boxes[-1], work))
         x += w + GAP
     # For the app: how the text is aligned, the edge it's aligned to, and how wide it may be.
@@ -241,13 +249,19 @@ def cards(uprights, sizes, work, made, side):
     return boxes, masks
 
 
+PAIR_W = 920  # the most two full-height photos may add up to
+
+
 def convert_pair(one, two, out):
-    """Two very tall photos, whole and side by side, and the text beside them."""
+    """Two photos, whole and side by side, and the text beside them. Those that have to be smaller to fit are offset, the
+    left one high and the right one low, which fills the height."""
     with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
         d = Path(d); made = d / "out.jpg"
         photos = [load(p, d, n)[1] for p, n in ((one, "one"), (two, "two"))]
         shapes = [int(w) / int(h) for w, h in (magick("identify", "-format", "%w %h", p).split() for p in photos)]
-        cards(photos, [(even(CARD_H * x), CARD_H) for x in shapes], d, made, out.with_suffix(".side"))
+        fits = CARD_H * sum(shapes) <= PAIR_W
+        tall = CARD_H if fits else even((AREA[1] - AREA[0] - GAP) / sum(shapes))
+        cards(photos, [(even(tall * x), tall) for x in shapes], d, made, out.with_suffix(".side"), 0 if fits else min(STEP, CARD_H - tall))
         os.rename(made, out)
 
 
@@ -258,17 +272,27 @@ def day_and_place(caption):
     return (first, None) if rest else (None, first or None)
 
 
+def same_shot(a, b):
+    """Whether two photos are nearly the same picture. Bursts score under 0.09, other photos of one scene over 0.13."""
+    a, b = bytes.fromhex(a), bytes.fromhex(b)
+    return math.dist(a, b) / math.sqrt(len(a)) / 255 < 0.11
+
+
 def pairs(infos):
-    """Very tall stills two by two: first those from the same day, then from the same place, then any, and the closest
-    colours first within each. Colours must be alike unless it's the same day. Those without a match stay on their own."""
-    tall = sorted(n for n, i in infos.items() if i["shape"] <= 0.5 and not i["moves"])
+    """Vertical stills two by two: first those from the same day, then from the same place, then any, and the closest
+    colours first within each. Colours must be alike unless it's the same day. Ordinary vertical photos have to be smaller
+    to fit in twos, so only the same day is reason enough. Those without a match stay on their own."""
+    still = sorted(n for n, i in infos.items() if i["shape"] <= 0.8 and not i["moves"])
     options = []
-    for k, a in enumerate(tall):
-        for b in tall[k + 1:]:
-            if CARD_H * (infos[a]["shape"] + infos[b]["shape"]) > 920: continue
-            day, place = (x is not None and x == y for x, y in zip(*(day_and_place(infos[n]["caption"]) for n in (a, b))))
-            far = math.dist(infos[a]["colour"], infos[b]["colour"])
-            if day or far <= 0.4: options.append((0 if day else 1 if place else 2, far, a, b))
+    for k, a in enumerate(still):
+        for b in still[k + 1:]:
+            one, two = infos[a], infos[b]
+            very = [i["shape"] <= 0.5 for i in (one, two)]
+            if very[0] != very[1] or very[0] and CARD_H * (one["shape"] + two["shape"]) > PAIR_W: continue
+            day, place = (x is not None and x == y for x, y in zip(*(day_and_place(i["caption"]) for i in (one, two))))
+            far = math.dist(one["colour"], two["colour"])
+            if not (day or very[0] and far <= 0.4) or same_shot(one["tiny"], two["tiny"]): continue
+            options.append((0 if day else 1 if place else 2, far, a, b))
     taken, found = set(), []
     for _, _, a, b in sorted(options):
         if not {a, b} & taken: found.append((a, b)); taken |= {a, b}
@@ -403,7 +427,7 @@ def prepare():
         key = hashlib.sha1(f"{RECIPE}|{src.name}|{st.st_size}|{st.st_mtime_ns}{also}".encode()).hexdigest()[:8]
         stem = re.sub(r"[^A-Za-z0-9_-]", "_", src.stem)[:60] + "-" + key
         info = READY / f"{stem}.info"
-        if not info.exists():
+        if not info.exists() or "tiny" not in json.loads(info.read_text()):
             if failed.get(src.name) != key and abs(time.time() - max(st.st_mtime, st.st_ctime)) < 3: return None
             if not attempt(src.name, key, lambda: info.write_text(json.dumps(look(src)))): continue
         sources[stem], infos[stem] = src, json.loads(info.read_text())
