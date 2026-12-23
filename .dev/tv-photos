@@ -14,6 +14,10 @@ places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos wer
 
 A motion photo's clip is cut to match its still, without sound, and goes along as `name.mp4`.
 
+A zip put in photos/, as photos.google.com downloads several photos or an album, is unpacked there and then kept in
+photos/.unpacked/. Those downloads still have the places that sharing from the phone removes, and may have a motion
+photo's clip as a separate video of the same name.
+
 Vertical and square photos are shown whole on the right, and the text always goes in the same place on the left: `name.side`
 tells the app where. Two very tall stills with similar colours share the screen.
 """
@@ -30,6 +34,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
+CLIPS = {".mov", ".mp4"}
 RECIPE = 9  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
@@ -83,6 +88,55 @@ def receive():
         log(f"already have {name}, as {twin.name}" if twin else f"received {to.name}")
 
 
+# ---- Downloads from photos.google.com -------------------------------------------------------------------------------
+
+def unpack():
+    """Unpacks zips in photos/: images, and the videos that belong to them. Returns whether one is still being copied in."""
+    waiting = False
+    for z in sorted(PHOTOS.glob("*.[zZ][iI][pP]")):
+        st = z.stat()
+        key = f"{st.st_size}|{st.st_mtime_ns}"
+        if failed.get(z.name) == key: continue
+        if abs(time.time() - max(st.st_mtime, st.st_ctime)) < 3: waiting = True; continue
+        try: count = unzip(z)
+        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError, ValueError) as e:
+            failed[z.name] = key; log("can't unpack", z.name, "-", str(e)[:200]); continue
+        done = PHOTOS / ".unpacked"; done.mkdir(exist_ok=True)
+        os.rename(z, free(done / z.name))
+        log(f"unpacked {count} new photos from {z.name}")
+    return waiting
+
+
+def free(path):
+    """[path], or the first numbered one like it that isn't taken. For images, by any type: a clip goes by the name alone."""
+    names = {p.stem.lower() if path.suffix.lower() in TYPES else p.name.lower() for p in path.parent.iterdir()}
+    n, to = 1, path
+    while (to.stem if path.suffix.lower() in TYPES else to.name).lower() in names: n += 1; to = path.with_name(f"{path.stem}-{n}{path.suffix}")
+    return to
+
+
+def unzip(z):
+    count = 0
+    with zipfile.ZipFile(z) as f, tempfile.TemporaryDirectory(dir=PHOTOS, prefix=".unzip") as d:
+        # Only each entry's own name is used, never its folders.
+        entries = [(Path(e.filename.replace("\\", "/")), e) for e in f.infolist() if not e.is_dir()]
+        clips = {(p.parent, p.stem.lower()): (p, e) for p, e in entries if p.suffix.lower() in CLIPS}
+        def save(p, e):
+            to = Path(d) / ("x" + p.suffix.lower())
+            with f.open(e) as a, open(to, "wb") as b: shutil.copyfileobj(a, b)
+            return to
+        for p, e in entries:
+            if p.suffix.lower() not in TYPES or p.name.startswith("."): continue
+            image = save(p, e)
+            if any(q.is_file() and q.suffix.lower() in TYPES and q.stat().st_size == e.file_size and filecmp.cmp(q, image, shallow=False) for q in PHOTOS.iterdir()): continue
+            to = free(PHOTOS / p.name)
+            clip = clips.get((p.parent, p.stem.lower()))
+            # The clip first, so the photo is never seen without it.
+            if clip: os.rename(save(*clip), to.with_suffix(clip[0].suffix.lower()))
+            os.rename(image, to); count += 1
+    return count
+
+
 # ---- Cutting to the TV's size -------------------------------------------------------------------------------------
 
 def magick(*a): return subprocess.run(["nice", "-n", "15", "magick", *map(str, a)], check=True, capture_output=True, text=True, timeout=120).stdout
@@ -103,7 +157,7 @@ def look(src):
         plain, upright = load(src, Path(d))
         w, h = map(int, magick("identify", "-format", "%w %h", upright).split())
         colour = [float(c) for c in magick(upright, "-alpha", "off", "-resize", "1x1!", "-format", "%[fx:u.r] %[fx:u.g] %[fx:u.b]", "info:").split()]
-        return {"shape": w / h, "colour": colour, "caption": describe(plain, src.name), "moves": bool(clip_at(src))}
+        return {"shape": w / h, "colour": colour, "caption": describe(plain, src.name), "moves": clip_of(src) is not None}
 
 
 FINISH = ["-colorspace", "sRGB", "-strip", "-quality", "90"]
@@ -193,17 +247,25 @@ def pairs(infos):
     return found
 
 
-def clip_at(src):
-    """Where a motion photo's clip starts in the file: phones store it as an MP4 after the picture."""
-    starts = [m.start() for m in re.finditer(rb"....ftyp(mp4|iso|qt  |avc|hvc|3gp)", src.read_bytes(), re.S) if m.start() > 100]
-    return starts[-1] if starts else None
+def clip_file(src):
+    """The video beside a photo with the same name, if there is one."""
+    return next((c for x in sorted(CLIPS) for c in (src.with_suffix(x), src.with_suffix(x.upper())) if c.is_file()), None)
+
+
+def clip_of(src):
+    """A motion photo's clip: the video beside it, or else the MP4 phones put inside the image file, after the picture."""
+    beside = clip_file(src)
+    if beside: return beside.read_bytes()
+    data = src.read_bytes()
+    starts = [m.start() for m in re.finditer(rb"....ftyp(mp4|iso|qt  |avc|hvc|3gp)", data, re.S) if m.start() > 100]
+    return data[starts[-1]:] if starts else None
 
 
 def motion(src, box, mask, still, work, out):
-    start = clip_at(src)
-    if start is None: return
+    clip = clip_of(src)
+    if clip is None: return
     raw, made = work / "raw.mp4", work / "clip.mp4"
-    raw.write_bytes(src.read_bytes()[start:])
+    raw.write_bytes(clip)
     # The clip covers the same part of the screen as the photo, in the same shape.
     x, y, pw, ph = box
     # The first frame holds for 0.7 s, so the clip starts moving halfway through the TV's fade (SaverView's CLIP_FADE_MS).
@@ -308,7 +370,9 @@ def prepare():
         if not src.is_file() or src.name.startswith(".") or src.suffix.lower() not in TYPES: continue
         st = src.stat()
         # The name changes with the content, so a replaced photo reaches the TV as a new one.
-        key = hashlib.sha1(f"{RECIPE}|{src.name}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:8]
+        clip = clip_file(src)
+        also = f"|{clip.stat().st_size}|{clip.stat().st_mtime_ns}" if clip else ""
+        key = hashlib.sha1(f"{RECIPE}|{src.name}|{st.st_size}|{st.st_mtime_ns}{also}".encode()).hexdigest()[:8]
         stem = re.sub(r"[^A-Za-z0-9_-]", "_", src.stem)[:60] + "-" + key
         info = READY / f"{stem}.info"
         if not info.exists():
@@ -376,7 +440,9 @@ def main():
         trouble = None
         try: receive()
         except (OSError, http.client.HTTPException, ValueError) as e: trouble = f"inbox: {e}"
-        want = prepare()
+        try: waiting = unpack()
+        except OSError as e: waiting = False; trouble = f"zip: {e}"
+        want = None if waiting else prepare()
         if want is None: time.sleep(3); continue
         state = {n: (READY / n).stat().st_mtime_ns for n in want}
         if state != synced and time.time() >= retry_at:
