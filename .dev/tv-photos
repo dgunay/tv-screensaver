@@ -14,10 +14,10 @@ places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos wer
 
 A motion photo's clip is cut to match its still, without sound, and goes along as `name.mp4`.
 
-Vertical and square photos are shown whole at one side of the screen, and the text gets the rest: `name.side` tells the
-app which side the photo is on.
+Vertical and square photos are shown whole, and the text goes beside them: `name.side` tells the app where. Two very tall
+stills with similar colours share the screen.
 """
-import colorsys, filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -30,7 +30,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
-RECIPE = 5  # raise it when images or clips are made differently, and all are made again
+RECIPE = 6  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
 
@@ -85,64 +85,148 @@ def receive():
 
 # ---- Cutting to the TV's size -------------------------------------------------------------------------------------
 
-def convert(src, out):
-    """Fills 1920x1080. Vertical and square images are shown whole at one side, see [beside]."""
+def magick(*a): return subprocess.run(["nice", "-n", "15", "magick", *map(str, a)], check=True, capture_output=True, text=True, timeout=120).stdout
+
+
+def load(src, work, name="in"):
+    """The photo the right way up, as a file that's quick to read."""
+    # A plain name: ImageMagick gives characters like [ and % in file names a meaning.
+    plain = work / (name + src.suffix.lower()); shutil.copyfile(src, plain)
+    upright = work / f"{name}.miff"
+    magick(f"{plain}[0]", "-auto-orient", *(["-profile", SRGB] if SRGB.exists() else []), "-colorspace", "sRGB", "-resize", "3840x3840>", upright)
+    return plain, upright
+
+
+def look(src):
+    """What has to be known about a photo to plan for it: its shape, average colour, caption and whether it moves."""
     with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
-        # A plain name: ImageMagick gives characters like [ and % in file names a meaning.
-        plain = Path(d) / ("in" + src.suffix.lower()); shutil.copyfile(src, plain)
-        made = Path(d) / "out.jpg"
-        out.with_suffix(".auto").write_text(describe(plain, src.name))
-        run = lambda *a: subprocess.run(["nice", "-n", "15", "magick", *map(str, a)], check=True, capture_output=True, text=True, timeout=120).stdout
-        upright = Path(d) / "upright.miff"
-        w, h = map(int, run(f"{plain}[0]", "-auto-orient", *(["-profile", SRGB] if SRGB.exists() else []), "-resize", "3840x3840>", "-write", upright, "-format", "%w %h", "info:").split())
+        plain, upright = load(src, Path(d))
+        w, h = map(int, magick("identify", "-format", "%w %h", upright).split())
+        colour = [float(c) for c in magick(upright, "-alpha", "off", "-resize", "1x1!", "-format", "%[fx:u.r] %[fx:u.g] %[fx:u.b]", "info:").split()]
+        return {"shape": w / h, "colour": colour, "caption": describe(plain, src.name), "moves": bool(clip_at(src))}
+
+
+FINISH = ["-colorspace", "sRGB", "-strip", "-quality", "90"]
+CARD_H, MARGIN, GAP = 984, 48, 24  # a card's full height, its distance from the screen's edge, and from another card
+MAX_CARD, MAX_BLUR = 780, 830  # widths of a photo with text beside it
+TEXT_EDGE, TEXT_GAP, TEXT = 120, 108, 620  # the text's distance from the screen's edge and from a photo, and its usual width
+SOFT = 0.018  # detail along a photo's edge, below which it's soft enough to sit on its own blur
+
+
+def even(x): return round(x / 2) * 2
+
+
+def convert(src, out):
+    """Fills 1920x1080. Vertical and square images are shown whole, see [beside]."""
+    with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
+        d = Path(d); made = d / "out.jpg"
+        _, upright = load(src, d)
+        w, h = map(int, magick("identify", "-format", "%w %h", upright).split())
         if w / h >= 1.25:
             box, mask = (0, 0, 1920, 1080), None
-            run(upright, "-resize", "1920x1080^", "-gravity", "center", "-extent", "1920x1080", "-colorspace", "sRGB", "-strip", "-quality", "88", made)
-        else:
-            right = hashlib.sha1(src.name.encode()).digest()[0] % 2 == 0
-            box, mask = beside(run, upright, w, h, right, Path(d), made)
-            out.with_suffix(".side").write_text("right" if right else "left")
-        try: motion(src, box, mask, made, Path(d), out.with_suffix(".mp4"))
+            magick(upright, "-resize", "1920x1080^", "-gravity", "center", "-extent", "1920x1080", *FINISH, made)
+        else: box, mask = beside(upright, w / h, flip(src.name), d, made, out.with_suffix(".side"))
+        try: motion(src, box, mask, made, d, out.with_suffix(".mp4"))
         except (subprocess.SubprocessError, OSError) as e: log("no clip from", src.name, "-", (getattr(e, "stderr", None) or str(e)).strip()[-200:])
         os.rename(made, out)
 
 
-MAX_CARD, MAX_BLUR = 780, 830  # widths of a photo at one side: what's left fits the longest weather line
-SOFT = 0.018  # detail along a photo's edge, below which it's soft enough to sit on its own blur
+def flip(name): return hashlib.sha1(name.encode()).digest()[0] % 2 == 0
 
 
-def beside(run, upright, w, h, right, work, made):
-    """A whole photo at one side: full height over a blurred copy of itself if the edge facing the text is soft, else a
-    rounded card on a plain dark colour taken from the photo. Returns where the photo is, and the card's shape if it's one."""
-    even = lambda x: round(x / 2) * 2
-    edge = float(run(upright, "-colorspace", "Gray", "-resize", "200x200!", "-gravity", "west" if right else "east", "-crop", "20x200+0+0", "+repage",
-                     "(", "+clone", "-blur", "0x3", ")", "-compose", "difference", "-composite", "-format", "%[fx:mean]", "info:"))
-    finish = ["-colorspace", "sRGB", "-strip", "-quality", "88", made]
-    if edge < SOFT and 1080 * w / h <= MAX_BLUR:
-        pw = even(1080 * w / h)
-        box = (1920 - pw if right else 0, 0, pw, 1080)
-        run("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "36,65", ")",
-            "(", upright, "-resize", f"{pw}x1080!", ")", "-gravity", "northwest", "-geometry", f"+{box[0]}+0", "-composite", *finish)
+def place_text(side, photo_right, left, right):
+    """Tells the app where the text goes: which way it's aligned, the edge it's aligned to, and how wide it may be."""
+    side.write_text(f"right {right} {right - left}" if photo_right else f"left {left} {right - left}")
+
+
+def glow(uprights, out):
+    """A backdrop of nothing but the photos' colours, very blurred, and dark enough for white text."""
+    small = out.with_name("glow.miff")
+    magick(*uprights, "-alpha", "off", "-resize", f"{32 // len(uprights)}x18!", "+append", "-virtual-pixel", "edge", "-blur", "0x5", "-modulate", "100,135", small)
+    mean, top = map(float, magick(small, "-colorspace", "Gray", "-format", "%[fx:mean] %[fx:maxima]", "info:").split())
+    gain = min(0.21 / max(mean, 0.01), 0.36 / max(top, 0.01), 0.8)
+    # The grain hides the steps between such close, dark shades.
+    magick(small, "-evaluate", "multiply", gain, "-filter", "Cubic", "-resize", "1920x1080!", "-attenuate", "0.12", "+noise", "Gaussian", out)
+
+
+def add_card(canvas, upright, box, work):
+    """Puts a photo on [canvas] as a rounded card, and returns the card's shape."""
+    x, y, w, h = box
+    mask = work / f"mask{x}.png"
+    magick("-size", f"{w}x{h}", "xc:black", "-fill", "white", "-draw", f"roundrectangle 0,0 {w - 1},{h - 1} 56,56", mask)
+    magick(canvas, "(", upright, "-resize", f"{w}x{h}!", mask, "-alpha", "off", "-compose", "CopyOpacity", "-composite", ")",
+           "-compose", "over", "-gravity", "northwest", "-geometry", f"+{x}+{y}", "-composite", canvas)
+    return mask
+
+
+def beside(upright, shape, right, work, made, side):
+    """A whole photo with the text beside it: against the screen's side, full height over a blurred copy of itself, if the
+    edge facing the text is soft; else a rounded card next to the text, the two centred together over a glow of the photo's
+    colours. Returns where the photo is, and the card's shape if it's one."""
+    edge = float(magick(upright, "-colorspace", "Gray", "-resize", "200x200!", "-gravity", "west" if right else "east", "-crop", "20x200+0+0", "+repage",
+                        "(", "+clone", "-blur", "0x3", ")", "-compose", "difference", "-composite", "-format", "%[fx:mean]", "info:"))
+    if edge < SOFT and 1080 * shape <= MAX_BLUR:
+        w = even(1080 * shape)
+        box = (1920 - w if right else 0, 0, w, 1080)
+        magick("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "36,65", ")",
+               "(", upright, "-resize", f"{w}x1080!", ")", "-gravity", "northwest", "-geometry", f"+{box[0]}+0", "-composite", *FINISH, made)
+        # At the far side, so left-aligned when the photo is on the right.
+        if right: place_text(side, False, TEXT_EDGE, box[0] - 40)
+        else: place_text(side, True, w + 40, 1920 - TEXT_EDGE)
         return box, None
-    scale = min(MAX_CARD / w, 984 / h)
-    pw, ph = even(w * scale), even(h * scale)
-    box = (1920 - 48 - pw if right else 48, even((1080 - ph) / 2), pw, ph)
-    r, g, b = map(float, run(upright, "-colorspace", "sRGB", "-resize", "1x1!", "-format", "%[fx:u.r] %[fx:u.g] %[fx:u.b]", "info:").split())
-    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
-    plain = "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(hue, min(max(light * 0.42, 0.12), 0.2), min(sat, 0.45)))
-    mask = work / "mask.png"
-    run("-size", f"{pw}x{ph}", "xc:black", "-fill", "white", "-draw", f"roundrectangle 0,0 {pw - 1},{ph - 1} 56,56", mask)
-    run("-size", "1920x1080", f"xc:{plain}", "(", upright, "-resize", f"{pw}x{ph}!", mask, "-alpha", "off", "-compose", "CopyOpacity", "-composite", ")",
-        "-compose", "over", "-gravity", "northwest", "-geometry", f"+{box[0]}+{box[1]}", "-composite", *finish)
+    w = even(min(MAX_CARD, CARD_H * shape)); h = even(w / shape)
+    start = min((1920 - w - TEXT_GAP - TEXT) // 2 + w + TEXT_GAP, 1060)  # where the text starts, mirrored if the photo is on the right
+    x = even(start - TEXT_GAP - w)
+    if right:
+        x = 1920 - x - w
+        place_text(side, True, 40, 1920 - start)
+    else: place_text(side, False, start, 1880)
+    box, canvas = (x, even((1080 - h) / 2), w, h), work / "canvas.miff"
+    glow([upright], canvas)
+    mask = add_card(canvas, upright, box, work)
+    magick(canvas, *FINISH, made)
     return box, mask
 
 
-def motion(src, box, mask, still, work, out):
-    """Phones store a motion photo's clip as an MP4 inside the image file, after the picture."""
+def convert_pair(one, two, out):
+    """Two very tall photos, whole and side by side, and the text beside them."""
+    with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
+        d = Path(d); made, canvas = d / "out.jpg", d / "canvas.miff"
+        photos = [load(p, d, n)[1] for p, n in ((one, "one"), (two, "two"))]
+        widths = [even(CARD_H * int(w) / int(h)) for w, h in (magick("identify", "-format", "%w %h", p).split() for p in photos)]
+        total, right = sum(widths) + GAP, flip(out.name)
+        x = even(1920 - MARGIN - total) if right else MARGIN
+        glow(photos, canvas)
+        add_card(canvas, photos[0], (x, MARGIN, widths[0], CARD_H), d)
+        add_card(canvas, photos[1], (x + widths[0] + GAP, MARGIN, widths[1], CARD_H), d)
+        if right: place_text(out.with_suffix(".side"), False, TEXT_EDGE, x - 20)
+        else: place_text(out.with_suffix(".side"), True, x + total + 20, 1920 - TEXT_EDGE)
+        magick(canvas, *FINISH, made)
+        os.rename(made, out)
+
+
+def pairs(infos):
+    """Very tall stills two by two, closest colours first. Those without a good match stay on their own."""
+    tall = sorted(n for n, i in infos.items() if i["shape"] <= 0.5 and not i["moves"])
+    options = sorted((math.dist(infos[a]["colour"], infos[b]["colour"]), a, b) for k, a in enumerate(tall) for b in tall[k + 1:]
+                     if CARD_H * (infos[a]["shape"] + infos[b]["shape"]) <= 920)
+    taken, found = set(), []
+    for far, a, b in options:
+        if far <= 0.4 and not {a, b} & taken: found.append((a, b)); taken |= {a, b}
+    return found
+
+
+def clip_at(src):
+    """Where a motion photo's clip starts in the file: phones store it as an MP4 after the picture."""
     starts = [m.start() for m in re.finditer(rb"....ftyp(mp4|iso|qt  |avc|hvc|3gp)", src.read_bytes(), re.S) if m.start() > 100]
-    if not starts: return
+    return starts[-1] if starts else None
+
+
+def motion(src, box, mask, still, work, out):
+    start = clip_at(src)
+    if start is None: return
     raw, made = work / "raw.mp4", work / "clip.mp4"
-    raw.write_bytes(src.read_bytes()[starts[-1]:])
+    raw.write_bytes(src.read_bytes()[start:])
     # The clip covers the same part of the screen as the photo, in the same shape.
     x, y, pw, ph = box
     # The first frame holds for 0.7 s, so the clip starts moving halfway through the TV's fade (SaverView's CLIP_FADE_MS).
@@ -222,34 +306,49 @@ failed = {}
 def prepare():
     """Brings photos/.tv/ in line with photos/, and returns the names that belong on the TV, or None while a file is
     still being copied in: acting on half a list would take images off the TV that are about to be replaced."""
-    want = set()
+    want, sources, infos, captions = set(), {}, {}, {}
+    def attempt(name, key, do):
+        """Runs [do] unless it failed before on the same file."""
+        if failed.get(name) == key: return False
+        try: do(); return True
+        except (subprocess.SubprocessError, ValueError, OSError) as e:
+            failed[name] = key
+            log("can't read", name, "-", (getattr(e, "stderr", None) or str(e)).strip()[:200])
     for src in sorted(PHOTOS.iterdir()):
         if not src.is_file() or src.name.startswith(".") or src.suffix.lower() not in TYPES: continue
         st = src.stat()
         # The name changes with the content, so a replaced photo reaches the TV as a new one.
         key = hashlib.sha1(f"{RECIPE}|{src.name}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:8]
         stem = re.sub(r"[^A-Za-z0-9_-]", "_", src.stem)[:60] + "-" + key
-        out = READY / f"{stem}.jpg"
-        if not out.exists():
-            if failed.get(src.name) == key: continue
-            if abs(time.time() - max(st.st_mtime, st.st_ctime)) < 3: return None
-            try: convert(src, out)
-            except (subprocess.SubprocessError, ValueError, OSError) as e:
-                failed[src.name] = key
-                log("can't read", src.name, "-", (getattr(e, "stderr", None) or str(e)).strip()[:200])
-                continue
-        want.add(out.name)
-        caption, auto = src.with_suffix(".txt"), READY / f"{stem}.auto"
-        text = caption.read_bytes() if caption.is_file() else auto.read_bytes() if auto.exists() else b""
+        info = READY / f"{stem}.info"
+        if not info.exists():
+            if failed.get(src.name) != key and abs(time.time() - max(st.st_mtime, st.st_ctime)) < 3: return None
+            if not attempt(src.name, key, lambda: info.write_text(json.dumps(look(src)))): continue
+        sources[stem], infos[stem] = src, json.loads(info.read_text())
+        caption = src.with_suffix(".txt")
+        captions[stem] = caption.read_text() if caption.is_file() else infos[stem]["caption"]
+    def finish(stem, text):
+        want.add(f"{stem}.jpg")
         if text.strip():
-            tag = hashlib.sha1(text).hexdigest()[:8]
             side = READY / f"{stem}.txt"
-            if not side.exists() or hashlib.sha1(side.read_bytes()).hexdigest()[:8] != tag: side.write_bytes(text)
+            if not side.exists() or side.read_text() != text: side.write_text(text)
             want.add(side.name)
         want.update(f"{stem}{x}" for x in (".mp4", ".side") if (READY / f"{stem}{x}").exists())
+    paired = set()
+    for a, b in pairs(infos):
+        stem = f"pair-{a[-8:]}-{b[-8:]}"
+        out = READY / f"{stem}.jpg"
+        if out.exists() or attempt(stem, stem, lambda: convert_pair(sources[a], sources[b], out)):
+            # Each photo's place, or else its date, once if they're the same.
+            finish(stem, "\n".join(dict.fromkeys(captions[x].strip().split("\n")[0] for x in (a, b) if captions[x].strip())))
+            paired |= {a, b}
+    for stem, src in sources.items():
+        if stem in paired: continue
+        out = READY / f"{stem}.jpg"
+        if out.exists() or attempt(src.name, stem[-8:], lambda: convert(src, out)): finish(stem, captions[stem])
     for old in READY.iterdir():
-        keep = old.with_suffix(".jpg").name if old.suffix == ".auto" else old.name
-        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto", ".mp4", ".side"} and keep not in want: old.unlink()
+        kept = old.stem in sources if old.suffix == ".info" else old.name in want
+        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto", ".mp4", ".side", ".info"} and not kept: old.unlink()
     return want
 
 

@@ -258,16 +258,16 @@ class SaverView(context: Context) : FrameLayout(context) {
             if (strength > 0f) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         }
         val playing = if (track != null && (leaving != null || swap == 1f)) 1f else if (track != null) swap else if (leaving != null) 1f - swap else 0f
-        fun bottomShade(p: Placement, photo: Photo?) = if (p.beside) 0f else if (!p.clockTop) 1f else if (photo?.caption != null) 1f else playing
+        fun bottomShade(p: Placement, photo: Photo?) = if (p.beside != null) 0f else if (!p.clockTop) 1f else if (photo?.caption != null) 1f else playing
         shade(scrimPaint, bottomShade(here, from), bottomShade(next, to ?: from))
-        shade(topScrimPaint, if (here.clockTop && !here.beside) 0.8f else 0f, if (next.clockTop && !next.beside) 0.8f else 0f)
+        shade(topScrimPaint, if (here.clockTop && here.beside == null) 0.8f else 0f, if (next.clockTop && next.beside == null) 0.8f else 0f)
 
         // Halfway through the fade, what has to move or change crosses over: it fades out, then in at its new place.
         val late = to != null && fade >= 0.5f
         val place = if (late) next else here
         val crossing = if (to == null) 1f else kotlin.math.abs(fade - 0.5f) * 2
-        val clockAlpha = if (here.clockTop == next.clockTop && here.clockRight == next.clockRight) 1f else crossing
-        val infoAlpha = if (here.infoRight == next.infoRight) 1f else crossing
+        val clockAlpha = if (here.clockTop == next.clockTop && here.clockRight == next.clockRight && here.beside == next.beside) 1f else crossing
+        val infoAlpha = if (here.infoRight == next.infoRight && here.beside == next.beside) 1f else crossing
 
         // Burn-in: the text wanders a few dp, one step a minute, never repeating soon. It glides there as the clock rolls.
         val minute = now.toEpochSecond() / 60 - 1 + roll.toDouble()
@@ -276,15 +276,18 @@ class SaverView(context: Context) : FrameLayout(context) {
         val bottom = height - 46 * dp + dy
         val margin = 60 * dp
 
+        val besideEdge = place.beside?.let { it.edge * width + dx }
+        val besideRoom = place.beside?.let { it.room * width }
+
         var clockWidth = 0f
         layer(canvas, clockAlpha) {
             val clockBottom = if (place.clockTop) 46 * dp + clockHeight() + dy else bottom
-            clockWidth = drawClock(canvas, if (place.clockRight) width - margin + dx else margin + dx, place.clockRight, clockBottom, accent)
+            clockWidth = drawClock(canvas, besideEdge ?: if (place.clockRight) width - margin + dx else margin + dx, place.clockRight, clockBottom, accent, besideRoom ?: (width - 2 * margin))
         }
 
         // The rest gets whatever the clock leaves, so long titles shorten rather than run into it.
-        val edge = if (place.infoRight) width - margin + dx else margin + dx
-        val room = if (place.beside) 430 * dp else width - 2 * margin - if (place.clockTop) 0f else clockWidth + 72 * dp
+        val edge = besideEdge ?: if (place.infoRight) width - margin + dx else margin + dx
+        val room = besideRoom ?: width - 2 * margin - if (place.clockTop) 0f else clockWidth + 72 * dp
         val caption = (if (late) to else from)?.caption
         layer(canvas, infoAlpha) {
             var top = bottom
@@ -327,7 +330,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     private fun clockHeight() = weatherHeight() + clockPaint.textSize * 0.72f + 26 * dp + datePaint.textSize * 0.72f
 
     /** Date, clock and weather, stacked up from [bottom], against the left or right [edge]. Returns the width it took. */
-    private fun drawClock(canvas: Canvas, edge: Float, toRight: Boolean, bottom: Float, accent: Int): Float {
+    private fun drawClock(canvas: Canvas, edge: Float, toRight: Boolean, bottom: Float, accent: Int, room: Float): Float {
         fun start(width: Float) = if (toRight) edge - width else edge
         val format = if (is24h) TIME_24 else TIME_12
         val time = format.format(now)
@@ -347,7 +350,6 @@ class SaverView(context: Context) : FrameLayout(context) {
         val wx = weather ?: return maxOf(timeWidth, dateWidth)
         val icon = 30 * dp
         val sky = sky(wx.code)
-        val note = wx.rain ?: sky.label
         // Fahrenheit and Celsius side by side, a line between them, each over its own high and low.
         val columns = listOfNotNull(
             "${wx.temperature}°${if (wx.celsius != null) "F" else ""}" to highLow(wx.high, wx.low),
@@ -357,6 +359,8 @@ class SaverView(context: Context) : FrameLayout(context) {
         val columnsAt = icon + 14 * dp
         val gap = 28 * dp
         val noteAt = columnsAt + widths.sum() + gap * (columns.size - 1) + 20 * dp
+        // Beside two photos there may not be room for "Storms likely around 12 PM".
+        val note = (wx.rain ?: sky.label).let { if (noteAt + notePaint.measureText(it) > room) it.replace("likely ", "") else it }
         val weatherWidth = noteAt + notePaint.measureText(note)
         val left = start(weatherWidth)
         val line = clockBaseline + 46 * dp

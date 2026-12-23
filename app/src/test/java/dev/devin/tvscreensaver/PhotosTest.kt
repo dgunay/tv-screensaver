@@ -38,9 +38,9 @@ class PhotosTest {
         assertNull(photos.next())
     }
 
-    @Test fun textKeepsClearOfAVerticalPhoto() {
-        for (right in listOf(true, false)) with(besidePhoto(right)) {
-            assertEquals(!right, clockRight); assertEquals(!right, infoRight); assertEquals(true, beside)
-        }
+    @Test fun readsWhereTheTextGoes() {
+        assertEquals(Placement(true, false, false, Beside(0.5f, 0.25f)), readBeside("left 960 480"))
+        assertEquals(Placement(true, true, true, Beside(0.5f, 0.25f)), readBeside("right 960 480\n"))
+        assertEquals(null, readBeside("right")); assertEquals(null, readBeside("left x 480"))
     }
 }

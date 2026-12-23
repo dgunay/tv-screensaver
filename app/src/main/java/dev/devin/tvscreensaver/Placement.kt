@@ -5,13 +5,20 @@ import android.graphics.Color
 import kotlin.math.abs
 
 /**
- * Where the text goes on an image: the clock in any corner, and Now Playing with the caption in a lower one. [beside]
- * means a vertical photo has one side of the screen and the text the other, on a dark backdrop the desktop made.
+ * Where the text goes on an image: the clock in any corner, and Now Playing with the caption in a lower one. [beside] is
+ * set when the image leaves the text a space of its own, next to a vertical photo.
  */
-data class Placement(val clockTop: Boolean = false, val clockRight: Boolean = false, val infoRight: Boolean = !clockRight, val beside: Boolean = false)
+data class Placement(val clockTop: Boolean = false, val clockRight: Boolean = false, val infoRight: Boolean = !clockRight, val beside: Beside? = null)
 
-/** The text's place next to a vertical photo that is on the [photoRight] or left side. */
-fun besidePhoto(photoRight: Boolean) = Placement(clockTop = true, clockRight = !photoRight, infoRight = !photoRight, beside = true)
+/** The [edge] the text is aligned to and the [room] it has, as parts of the screen's width. */
+data class Beside(val edge: Float, val room: Float)
+
+/** Reads the desktop's `name.side`, such as "left 860 1020": the alignment, then edge and room on a 1920-wide screen. */
+fun readBeside(text: String): Placement? {
+    val (align, edge, room) = text.trim().split(" ").takeIf { it.size == 3 } ?: return null
+    val right = align == "right"
+    return Placement(clockTop = true, clockRight = right, infoRight = right, beside = Beside((edge.toFloatOrNull() ?: return null) / 1920, (room.toFloatOrNull() ?: return null) / 1920))
+}
 
 /**
  * Finds the quietest corner for the clock, so it stays off the image's subject, then the quieter lower corner of those
