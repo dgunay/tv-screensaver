@@ -12,7 +12,7 @@ Captions come from the photo itself: the nearest town, then the date and time. T
 places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos were taken never goes to a service. A
 `name.txt` beside an image (title, then credit) is used instead when there is one.
 """
-import hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -64,16 +64,17 @@ def receive():
                 c.close()
                 out.flush(); os.fsync(out.fileno())
             if os.path.getsize(tmp) != size: raise OSError(f"{name}: incomplete")
+            twin = next((p for p in PHOTOS.iterdir() if p.is_file() and p.stat().st_size == size and filecmp.cmp(p, tmp, shallow=False)), None)
             to, n = PHOTOS / name, 1
             while to.exists():  # never overwrite a different photo that has the same name
                 to = PHOTOS / f"{Path(name).stem} ({n}){Path(name).suffix}"; n += 1
             os.chmod(tmp, 0o644)
-            os.rename(tmp, to)
+            if not twin: os.rename(tmp, to)
         finally:
             Path(tmp).unlink(missing_ok=True)
         # Saved, so it can leave the inbox.
         c, r = inbox("DELETE", name); c.close()
-        log("received", to.name)
+        log(f"already have {name}, as {twin.name}" if twin else f"received {to.name}")
 
 
 # ---- Cutting to the TV's size -------------------------------------------------------------------------------------
