@@ -52,7 +52,7 @@ class ScreenshotTest {
     }
 
     private val evening = ZonedDateTime.of(2026, 12, 22, 21, 23, 0, 0, ZoneId.of("America/Los_Angeles"))
-    private val rain = Weather(51, 61, day = false, high = 55, low = 44, rain = "Rain until 11 PM", celsius = 11)
+    private val rain = Weather(51, 61, day = false, high = 55, low = 44, rain = "Rain until 11 PM", celsius = Celsius(11, 13, 7))
     private val clear = Weather(64, 0, day = true, high = 68, low = 49, rain = null)
     private val cloudy = Weather(47, 2, day = true, high = 52, low = 41, rain = null)
     private val dreams get() = Track("Dreams", "Fleetwood Mac", art)
@@ -118,6 +118,20 @@ class ScreenshotTest {
             swap = at
         }
     }
+
+    /** The weather line in every kind of weather, and at its widest and narrowest. */
+    @Test fun weathers() = listOf(
+        Weather(74, 0, true, 78, 58, null, Celsius(23, 26, 14)),
+        Weather(50, 0, false, 61, 46, null, Celsius(10, 16, 8)),
+        Weather(68, 2, true, 72, 55, null, Celsius(20, 22, 13)),
+        Weather(63, 3, true, 66, 54, null, Celsius(17, 19, 12)),
+        Weather(57, 45, true, 64, 52, null, Celsius(14, 18, 11)),
+        Weather(62, 3, true, 65, 53, "Rain likely around 3 PM", Celsius(17, 18, 12)),
+        Weather(56, 63, true, 59, 50, "Rain until 5 PM", Celsius(13, 15, 10)),
+        Weather(55, 95, false, 60, 49, "Rain for a while", Celsius(13, 16, 9)),
+        Weather(28, 73, true, 31, 9, null, Celsius(-2, -1, -13)),
+        Weather(101, 0, true, 104, 75, null, Celsius(38, 40, 24)),
+    ).forEachIndexed { i, wx -> shot("11-weather-$i") { show(photo("catskills"), animate = false); weather = wx } }
 
     @Test fun picksTheQuietCorner() {
         // Noise everywhere but one corner

@@ -218,6 +218,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     private val emptyPaint = Paint()
     private val artPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73FFFFFF }
     private val matrix = Matrix()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -309,7 +310,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     }
 
     /** Today's high and low, as "61/46". */
-    private fun highLow(wx: Weather) = if (wx.high != null && wx.low != null) "${wx.high}/${wx.low}" else null
+    private fun highLow(high: Int?, low: Int?) = if (high != null && low != null) "$high/$low" else null
 
     /** The middle of [text]'s ink, from where it's drawn. */
     private fun middle(paint: Paint, text: String): Float {
@@ -320,7 +321,7 @@ class SaverView(context: Context) : FrameLayout(context) {
     private val bounds = android.graphics.Rect()
 
     /** From the clock's baseline to the weather's last one. */
-    private fun weatherHeight() = weather?.let { if (highLow(it) != null) 70 * dp else 46 * dp } ?: 0f
+    private fun weatherHeight() = weather?.let { if (highLow(it.high, it.low) != null) 70 * dp else 46 * dp } ?: 0f
 
     /** From the top of the date to the last line's baseline. */
     private fun clockHeight() = weatherHeight() + clockPaint.textSize * 0.72f + 26 * dp + datePaint.textSize * 0.72f
@@ -346,20 +347,28 @@ class SaverView(context: Context) : FrameLayout(context) {
         val wx = weather ?: return maxOf(timeWidth, dateWidth)
         val icon = 30 * dp
         val sky = sky(wx.code)
-        val temp = "${wx.temperature}°" + if (wx.celsius != null) "F" else ""
         val note = wx.rain ?: sky.label
-        val tempAt = icon + 12 * dp
-        val celsius = wx.celsius?.let { "$it°C" }
-        val celsiusAt = tempAt + tempPaint.measureText(temp) + 14 * dp
-        val noteAt = (if (celsius != null) celsiusAt + tempPaint.measureText(celsius) else celsiusAt - 14 * dp) + 16 * dp
+        // Fahrenheit and Celsius side by side, a line between them, each over its own high and low.
+        val columns = listOfNotNull(
+            "${wx.temperature}°${if (wx.celsius != null) "F" else ""}" to highLow(wx.high, wx.low),
+            wx.celsius?.let { "${it.temperature}°C" to highLow(it.high, it.low) },
+        )
+        val widths = columns.map { (temp, range) -> maxOf(tempPaint.measureText(temp), range?.let(artistPaint::measureText) ?: 0f) }
+        val columnsAt = icon + 14 * dp
+        val gap = 28 * dp
+        val noteAt = columnsAt + widths.sum() + gap * (columns.size - 1) + 20 * dp
         val weatherWidth = noteAt + notePaint.measureText(note)
         val left = start(weatherWidth)
         val line = clockBaseline + 46 * dp
         drawSky(canvas, sky, wx.day, left + icon / 2, line - 9 * dp, icon, Color.WHITE, 0xFFFFC94D.toInt())
-        canvas.drawText(temp, left + tempAt, line, tempPaint)
-        if (celsius != null) canvas.drawText(celsius, left + celsiusAt, line, tempPaint)
-        // Centred under the digits as they look: the degree sign and the space around the glyphs don't count.
-        highLow(wx)?.let { canvas.drawText(it, left + tempAt + middle(tempPaint, "${wx.temperature}") - middle(artistPaint, it), bottom, artistPaint) }
+        var x = left + columnsAt
+        columns.forEachIndexed { i, (temp, range) ->
+            if (i > 0) canvas.drawRect(x - gap / 2 - 0.75f * dp, line - 19 * dp, x - gap / 2 + 0.75f * dp, bottom, dividerPaint)
+            val centre = x + widths[i] / 2
+            canvas.drawText(temp, centre - middle(tempPaint, temp), line, tempPaint)
+            if (range != null) canvas.drawText(range, centre - middle(artistPaint, range), bottom, artistPaint)
+            x += widths[i] + gap
+        }
         canvas.drawText(note, left + noteAt, line, notePaint)
         return maxOf(timeWidth, dateWidth, weatherWidth)
     }
