@@ -266,8 +266,8 @@ class SaverView(context: Context) : FrameLayout(context) {
         val late = to != null && fade >= 0.5f
         val place = if (late) next else here
         val crossing = if (to == null) 1f else kotlin.math.abs(fade - 0.5f) * 2
-        val clockAlpha = if (here.clockTop == next.clockTop && here.clockRight == next.clockRight && here.beside == next.beside) 1f else crossing
-        val infoAlpha = if (here.infoRight == next.infoRight && here.beside == next.beside) 1f else crossing
+        val clockAlpha = if (here.clockTop == next.clockTop && here.clockRight == next.clockRight && here.beside?.edge == next.beside?.edge) 1f else crossing
+        val infoAlpha = if (here.infoRight == next.infoRight && here.beside?.edge == next.beside?.edge) 1f else crossing
 
         // Burn-in: the text wanders a few dp, one step a minute, never repeating soon. It glides there as the clock rolls.
         val minute = now.toEpochSecond() / 60 - 1 + roll.toDouble()
