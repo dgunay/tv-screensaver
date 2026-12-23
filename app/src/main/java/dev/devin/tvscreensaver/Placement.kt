@@ -4,8 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import kotlin.math.abs
 
-/** Where the text goes on an image: the clock in any corner, and Now Playing with the caption in a lower one. */
-data class Placement(val clockTop: Boolean = false, val clockRight: Boolean = false, val infoRight: Boolean = !clockRight)
+/**
+ * Where the text goes on an image: the clock in any corner, and Now Playing with the caption in a lower one. [beside]
+ * means a vertical photo has one side of the screen and the text the other, on a dark backdrop the desktop made.
+ */
+data class Placement(val clockTop: Boolean = false, val clockRight: Boolean = false, val infoRight: Boolean = !clockRight, val beside: Boolean = false)
+
+/** The text's place next to a vertical photo that is on the [photoRight] or left side. */
+fun besidePhoto(photoRight: Boolean) = Placement(clockTop = true, clockRight = !photoRight, infoRight = !photoRight, beside = true)
 
 /**
  * Finds the quietest corner for the clock, so it stays off the image's subject, then the quieter lower corner of those

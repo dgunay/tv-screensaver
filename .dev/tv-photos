@@ -13,8 +13,11 @@ places from GeoNames (geonames.org, CC BY 4.0) downloaded once; where photos wer
 `name.txt` beside an image (title, then credit) is used instead when there is one.
 
 A motion photo's clip is cut to match its still, without sound, and goes along as `name.mp4`.
+
+Vertical and square photos are shown whole at one side of the screen, and the text gets the rest: `name.side` tells the
+app which side the photo is on.
 """
-import filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import colorsys, filecmp, hashlib, http.client, io, json, math, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -27,7 +30,7 @@ SOCKET = os.environ.get("TAILSCALE_SOCKET", "/run/tailscale/tailscaled.sock")
 TV = os.environ.get("TV", "192.168.1.87:5555")
 TV_DIR = "/sdcard/Android/data/dev.devin.tvscreensaver/files/photos"
 TYPES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif"}
-RECIPE = 3  # raise it when images or clips are made differently, and all are made again
+RECIPE = 4  # raise it when images or clips are made differently, and all are made again
 POLL, RETRY = 10, 120  # seconds between passes, and before trying an unreachable TV again
 
 
@@ -83,7 +86,7 @@ def receive():
 # ---- Cutting to the TV's size -------------------------------------------------------------------------------------
 
 def convert(src, out):
-    """Fills 1920x1080. Portrait and square images are shown whole, over a blurred copy of themselves."""
+    """Fills 1920x1080. Vertical and square images are shown whole at one side, see [beside]."""
     with tempfile.TemporaryDirectory(dir=READY, prefix=".work") as d:
         # A plain name: ImageMagick gives characters like [ and % in file names a meaning.
         plain = Path(d) / ("in" + src.suffix.lower()); shutil.copyfile(src, plain)
@@ -93,26 +96,59 @@ def convert(src, out):
         upright = Path(d) / "upright.miff"
         w, h = map(int, run(f"{plain}[0]", "-auto-orient", *(["-profile", SRGB] if SRGB.exists() else []), "-resize", "3840x3840>", "-write", upright, "-format", "%w %h", "info:").split())
         if w / h >= 1.25:
+            box, mask = (0, 0, 1920, 1080), None
             run(upright, "-resize", "1920x1080^", "-gravity", "center", "-extent", "1920x1080", "-colorspace", "sRGB", "-strip", "-quality", "88", made)
         else:
-            run("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "65", ")",
-                "(", upright, "-resize", "1920x1080", ")", "-gravity", "center", "-composite", "-colorspace", "sRGB", "-strip", "-quality", "88", made)
-        try: motion(src, w, h, made, Path(d), out.with_suffix(".mp4"))
+            right = hashlib.sha1(src.name.encode()).digest()[0] % 2 == 0
+            box, mask = beside(run, upright, w, h, right, Path(d), made)
+            out.with_suffix(".side").write_text("right" if right else "left")
+        try: motion(src, box, mask, made, Path(d), out.with_suffix(".mp4"))
         except (subprocess.SubprocessError, OSError) as e: log("no clip from", src.name, "-", (getattr(e, "stderr", None) or str(e)).strip()[-200:])
         os.rename(made, out)
 
 
-def motion(src, w, h, still, work, out):
+MAX_CARD, MAX_BLUR = 780, 830  # widths of a photo at one side: what's left fits the longest weather line
+SOFT = 0.018  # detail along a photo's edge, below which it's soft enough to sit on its own blur
+
+
+def beside(run, upright, w, h, right, work, made):
+    """A whole photo at one side: full height over a blurred copy of itself if the edge facing the text is soft, else a
+    rounded card on a plain dark colour taken from the photo. Returns where the photo is, and the card's shape if it's one."""
+    even = lambda x: round(x / 2) * 2
+    edge = float(run(upright, "-colorspace", "Gray", "-resize", "200x200!", "-gravity", "west" if right else "east", "-crop", "20x200+0+0", "+repage",
+                     "(", "+clone", "-blur", "0x3", ")", "-compose", "difference", "-composite", "-format", "%[fx:mean]", "info:"))
+    finish = ["-colorspace", "sRGB", "-strip", "-quality", "88", made]
+    if edge < SOFT and 1080 * w / h <= MAX_BLUR:
+        pw = even(1080 * w / h)
+        box = (1920 - pw if right else 0, 0, pw, 1080)
+        run("(", upright, "-resize", "240x135^", "-gravity", "center", "-extent", "240x135", "-blur", "0x9", "-resize", "1920x1080!", "-modulate", "36,65", ")",
+            "(", upright, "-resize", f"{pw}x1080!", ")", "-gravity", "northwest", "-geometry", f"+{box[0]}+0", "-composite", *finish)
+        return box, None
+    scale = min(MAX_CARD / w, 984 / h)
+    pw, ph = even(w * scale), even(h * scale)
+    box = (1920 - 48 - pw if right else 48, even((1080 - ph) / 2), pw, ph)
+    r, g, b = map(float, run(upright, "-colorspace", "sRGB", "-resize", "1x1!", "-format", "%[fx:u.r] %[fx:u.g] %[fx:u.b]", "info:").split())
+    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
+    plain = "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(hue, min(max(light * 0.42, 0.12), 0.2), min(sat, 0.45)))
+    mask = work / "mask.png"
+    run("-size", f"{pw}x{ph}", "xc:black", "-fill", "white", "-draw", f"roundrectangle 0,0 {pw - 1},{ph - 1} 56,56", mask)
+    run("-size", "1920x1080", f"xc:{plain}", "(", upright, "-resize", f"{pw}x{ph}!", mask, "-alpha", "off", "-compose", "CopyOpacity", "-composite", ")",
+        "-compose", "over", "-gravity", "northwest", "-geometry", f"+{box[0]}+{box[1]}", "-composite", *finish)
+    return box, mask
+
+
+def motion(src, box, mask, still, work, out):
     """Phones store a motion photo's clip as an MP4 inside the image file, after the picture."""
     starts = [m.start() for m in re.finditer(rb"....ftyp(mp4|iso|qt  |avc|hvc|3gp)", src.read_bytes(), re.S) if m.start() > 100]
     if not starts: return
     raw, made = work / "raw.mp4", work / "clip.mp4"
     raw.write_bytes(src.read_bytes()[starts[-1]:])
-    # The clip covers the same part of the screen as the photo: all of it, or the middle of the blurred backing.
-    pw = 1920 if w / h >= 1.25 else round(1080 * w / h / 2) * 2
+    # The clip covers the same part of the screen as the photo, in the same shape.
+    x, y, pw, ph = box
     # The first frame holds for 0.7 s, so the clip starts moving halfway through the TV's fade (SaverView's CLIP_FADE_MS).
-    fit = f"[1:v]fps=30,tpad=start_duration=0.7:start_mode=clone,scale={pw}:1080:force_original_aspect_ratio=increase,crop={pw}:1080,setsar=1[v];[0:v][v]overlay=(W-w)/2:0:shortest=1,fps=30,format=yuv420p"
-    subprocess.run(["nice", "-n", "15", "ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30", "-i", still, "-i", raw, "-filter_complex", fit,
+    shape = "[2:v]format=gray[m];[c][m]alphamerge[v];" if mask else "[c]null[v];"
+    fit = f"[1:v]fps=30,tpad=start_duration=0.7:start_mode=clone,scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph},setsar=1[c];{shape}[0:v][v]overlay={x}:{y}:shortest=1,fps=30,format=yuv420p"
+    subprocess.run(["nice", "-n", "15", "ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30", "-i", still, "-i", raw, *(["-i", mask] if mask else []), "-filter_complex", fit,
                     "-t", "6.7", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-maxrate", "12M", "-bufsize", "12M", "-map_metadata", "-1", "-movflags", "+faststart", made],
                    check=True, capture_output=True, text=True, timeout=180)
     os.rename(made, out)
@@ -208,10 +244,10 @@ def prepare():
             side = READY / f"{stem}.txt"
             if not side.exists() or hashlib.sha1(side.read_bytes()).hexdigest()[:8] != tag: side.write_bytes(text)
             want.add(side.name)
-        if (READY / f"{stem}.mp4").exists(): want.add(f"{stem}.mp4")
+        want.update(f"{stem}{x}" for x in (".mp4", ".side") if (READY / f"{stem}{x}").exists())
     for old in READY.iterdir():
         keep = old.with_suffix(".jpg").name if old.suffix == ".auto" else old.name
-        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto", ".mp4"} and keep not in want: old.unlink()
+        if old.is_file() and old.suffix in {".jpg", ".txt", ".auto", ".mp4", ".side"} and keep not in want: old.unlink()
     return want
 
 

@@ -258,9 +258,9 @@ class SaverView(context: Context) : FrameLayout(context) {
             if (strength > 0f) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         }
         val playing = if (track != null && (leaving != null || swap == 1f)) 1f else if (track != null) swap else if (leaving != null) 1f - swap else 0f
-        fun bottomShade(p: Placement, photo: Photo?) = if (!p.clockTop) 1f else if (photo?.caption != null) 1f else playing
+        fun bottomShade(p: Placement, photo: Photo?) = if (p.beside) 0f else if (!p.clockTop) 1f else if (photo?.caption != null) 1f else playing
         shade(scrimPaint, bottomShade(here, from), bottomShade(next, to ?: from))
-        shade(topScrimPaint, if (here.clockTop) 0.8f else 0f, if (next.clockTop) 0.8f else 0f)
+        shade(topScrimPaint, if (here.clockTop && !here.beside) 0.8f else 0f, if (next.clockTop && !next.beside) 0.8f else 0f)
 
         // Halfway through the fade, what has to move or change crosses over: it fades out, then in at its new place.
         val late = to != null && fade >= 0.5f
@@ -284,7 +284,7 @@ class SaverView(context: Context) : FrameLayout(context) {
 
         // The rest gets whatever the clock leaves, so long titles shorten rather than run into it.
         val edge = if (place.infoRight) width - margin + dx else margin + dx
-        val room = width - 2 * margin - if (place.clockTop) 0f else clockWidth + 72 * dp
+        val room = if (place.beside) 430 * dp else width - 2 * margin - if (place.clockTop) 0f else clockWidth + 72 * dp
         val caption = (if (late) to else from)?.caption
         layer(canvas, infoAlpha) {
             var top = bottom

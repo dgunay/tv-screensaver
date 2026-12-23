@@ -37,4 +37,10 @@ class PhotosTest {
         tmp.root.listFiles()!!.forEach { it.delete() }
         assertNull(photos.next())
     }
+
+    @Test fun textKeepsClearOfAVerticalPhoto() {
+        for (right in listOf(true, false)) with(besidePhoto(right)) {
+            assertEquals(!right, clockRight); assertEquals(!right, infoRight); assertEquals(true, beside)
+        }
+    }
 }

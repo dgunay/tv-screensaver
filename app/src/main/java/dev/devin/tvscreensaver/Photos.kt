@@ -93,5 +93,6 @@ fun liftForText(color: Int): Int {
 fun loadPhoto(file: File, width: Int, height: Int): Photo? {
     val bitmap = decodeForScreen(file, width, height) ?: return null
     val clip = File(file.parentFile, file.nameWithoutExtension + ".mp4").takeIf { it.isFile }
-    return Photo(bitmap, readCaption(file), accentOf(bitmap), placementFor(bitmap), clip)
+    val side = File(file.parentFile, file.nameWithoutExtension + ".side").takeIf { it.isFile }?.readText()?.trim()
+    return Photo(bitmap, readCaption(file), accentOf(bitmap), if (side != null) besidePhoto(side == "right") else placementFor(bitmap), clip)
 }
